@@ -24,7 +24,6 @@ async function request<T>(
 
 import type {
   StatusResponse,
-  ToneConfig,
   ModelConfig,
   ChatMessage,
   UserSession,
@@ -35,10 +34,6 @@ import type {
   PersonalizationAccess,
 } from "./types";
 
-const DEFAULT_TONE_PROMPT_PRESETS = [
-  { id: "none", label: "No extra prompt", prompt: "" },
-];
-
 function normalizePreferences(preferences?: Partial<UserSession["preferences"]>) {
   const legacyTarget = preferences?.target_language ?? "English";
   return {
@@ -46,9 +41,6 @@ function normalizePreferences(preferences?: Partial<UserSession["preferences"]>)
     speaking_language: preferences?.speaking_language ?? legacyTarget,
     perceiving_language: preferences?.perceiving_language ?? legacyTarget,
     target_language: preferences?.perceiving_language ?? preferences?.target_language ?? "English",
-    tone_enabled: preferences?.tone_enabled ?? true,
-    tone_prompt_preset_id: preferences?.tone_prompt_preset_id ?? "none",
-    tone_prompt: preferences?.tone_prompt ?? "",
   };
 }
 
@@ -57,10 +49,6 @@ function normalizeAccess(access?: Partial<PersonalizationAccess>): Personalizati
     available_languages: access?.available_languages?.length
       ? access.available_languages
       : ["English"],
-    allow_user_tone_prompt_edit: access?.allow_user_tone_prompt_edit ?? true,
-    tone_prompt_presets: access?.tone_prompt_presets?.length
-      ? access.tone_prompt_presets
-      : DEFAULT_TONE_PROMPT_PRESETS,
   };
 }
 
@@ -129,9 +117,6 @@ export async function updatePreferences(
     speaking_language: string;
     perceiving_language: string;
     target_language: string;
-    tone_enabled: boolean;
-    tone_prompt_preset_id: string;
-    tone_prompt: string;
   }>
 ): Promise<PersonalizationResponse> {
   return normalizePersonalizationResponse(await request<PersonalizationResponse>("/preferences", {
@@ -187,8 +172,6 @@ export async function getPersonalizationAccess(): Promise<PersonalizationAccess>
 export async function setPersonalizationAccess(
   access: Partial<{
     available_languages: string[];
-    allow_user_tone_prompt_edit: boolean;
-    tone_prompt_presets: Array<{ id: string; label: string; prompt: string }>;
   }>
 ): Promise<PersonalizationAccess> {
   return normalizeAccess(await request<PersonalizationAccess>("/admin/personalization", {
@@ -234,30 +217,6 @@ export async function setContextSettings(
 
 export async function getContextStats(): Promise<ContextStats> {
   return request<ContextStats>("/admin/context");
-}
-
-// --- Tone ---
-
-export async function getTone(): Promise<ToneConfig> {
-  return request<ToneConfig>("/admin/tone");
-}
-
-export async function setTone(
-  tone_name: string,
-  description?: string,
-  strength?: number
-): Promise<ToneConfig> {
-  return request<ToneConfig>("/admin/tone", {
-    method: "POST",
-    body: JSON.stringify({ tone_name, description, strength }),
-  });
-}
-
-export async function getTonePresets(): Promise<Record<string, string>> {
-  const res = await request<{ presets: Record<string, string> }>(
-    "/admin/tone/presets"
-  );
-  return res.presets;
 }
 
 // --- Model ---

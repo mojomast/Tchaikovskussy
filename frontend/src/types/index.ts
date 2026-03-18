@@ -66,9 +66,6 @@ export interface UserPreferences {
   speaking_language: string;
   perceiving_language: string;
   target_language: string;
-  tone_enabled: boolean;
-  tone_prompt_preset_id: string;
-  tone_prompt: string;
 }
 
 export interface TonePromptPreset {
@@ -79,8 +76,6 @@ export interface TonePromptPreset {
 
 export interface PersonalizationAccess {
   available_languages: string[];
-  allow_user_tone_prompt_edit: boolean;
-  tone_prompt_presets: TonePromptPreset[];
 }
 
 export interface PersonalizationResponse {
@@ -135,7 +130,6 @@ export type WSMessage =
   | WSChatMessage
   | WSDiffusionStart
   | WSDiffusionStep
-  | WSToneChange
   | WSPong
   | WSContextReset
   | WSUserJoined
@@ -174,13 +168,6 @@ export interface WSDiffusionStep {
   content: string;       // Current denoised state (full replacement, not incremental)
   step: number;
   timestamp: number;
-}
-
-export interface WSToneChange {
-  type: "tone_change";
-  tone_name?: string;
-  description?: string;
-  strength?: number;
 }
 
 export interface WSPong {

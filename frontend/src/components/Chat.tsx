@@ -1,5 +1,5 @@
 import { useState, useRef, useEffect } from "react";
-import type { ChatMessage, ToneConfig, DiffusingMessage, DisplayMessage } from "../types";
+import type { ChatMessage, DiffusingMessage, DisplayMessage } from "../types";
 import { sendMessage } from "../api";
 import { DiffusionText } from "./DiffusionText";
 
@@ -7,7 +7,6 @@ interface ChatProps {
   messages: ChatMessage[];
   displayMessages: DisplayMessage[];
   diffusing: Map<string, DiffusingMessage>;
-  tone: ToneConfig | null;
   username: string;
   showOriginals: boolean;
   pipeline: string | null;
@@ -23,7 +22,6 @@ export function Chat({
   messages,
   displayMessages,
   diffusing,
-  tone,
   username,
   showOriginals,
   pipeline,
@@ -89,11 +87,9 @@ export function Chat({
       <div className="flex items-center justify-between px-4 py-3 border-b border-gray-800 bg-gray-900/50">
         <div className="flex items-center gap-3">
           <h2 className="text-lg font-semibold text-white">Tchaikovskussy Chat</h2>
-          {tone && (
-            <span className="px-2 py-0.5 text-xs rounded-full bg-indigo-600/20 text-indigo-200 border border-indigo-500/20">
-              communication layer active
-            </span>
-          )}
+          <span className="px-2 py-0.5 text-xs rounded-full bg-emerald-600/20 text-emerald-200 border border-emerald-500/20">
+            BabelFish active
+          </span>
         </div>
         <span className="text-xs text-gray-500">
           {messages.length} message{messages.length !== 1 ? "s" : ""}
@@ -161,11 +157,6 @@ export function Chat({
                     ~{msg.token_estimate} tok
                   </span>
                 )}
-                {msg.tone_name && (
-                  <span className="text-xs text-gray-700">
-                    [{msg.tone_name}]
-                  </span>
-                )}
                 {msg.translation_language && (
                   <span className="text-xs text-emerald-400">
                     [heard as {msg.translation_language}]
@@ -174,11 +165,6 @@ export function Chat({
                 {msg.source_language && msg.translation_language && msg.source_language !== msg.translation_language && (
                   <span className="text-xs text-cyan-400">
                     [spoken in {msg.source_language}]
-                  </span>
-                )}
-                {msg.tone_applied === false && (
-                  <span className="text-xs text-amber-400">
-                    [tone off]
                   </span>
                 )}
                 {msg.diffused && (

@@ -1,16 +1,4 @@
-"""
-Tone-Field Chat — FastAPI Backend
-
-Single-file server with:
-- REST endpoints for chat, admin tone, admin model config
-- WebSocket endpoint for realtime message broadcasting
-- Real diffusion streaming: Mercury 2 denoising steps broadcast live to clients
-- CORS middleware for local frontend dev
-- User session system with cookie-based auth
-- Token tracking and rate limiting
-- Admin auth and user management
-- Context management with configurable limits
-"""
+"""Tchaikovskussy FastAPI backend for multilingual communication."""
 
 from __future__ import annotations
 
@@ -31,19 +19,17 @@ from fastapi.responses import JSONResponse
 import httpx
 
 from config import (
-    state, PROVIDER_PRESETS, TONE_PRESETS, OPENROUTER_FAVORITES,
+    state, PROVIDER_PRESETS, OPENROUTER_FAVORITES,
     ADMIN_PASSWORD, RATE_LIMIT_MAX_MESSAGES, RATE_LIMIT_WINDOW_SECONDS,
 )
 from models import (
     SendMessageRequest,
     ChatMessage,
-    SetToneRequest,
     ToneResponse,
     SetModelRequest,
     ModelResponse,
     StatusResponse,
     ProviderPresetsResponse,
-    TonePresetsResponse,
     JoinRequest,
     AdminAuthRequest,
     SessionResponse,
@@ -61,7 +47,7 @@ from models import (
     ContextSettingsRequest,
     ContextStatsResponse,
 )
-from llm import rewrite_message, rewrite_message_diffusion, supports_diffusion, estimate_tokens, transform_message
+from llm import rewrite_message, supports_diffusion, estimate_tokens, transform_message
 
 # ---------------------------------------------------------------------------
 # Logging
@@ -87,14 +73,13 @@ SESSION_COOKIE_MAX_AGE = 30 * 24 * 60 * 60  # 30 days in seconds
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncGenerator:
-    logger.info("ToneChat backend starting up")
-    logger.info(f"  Tone: {state.tone.tone_name} ({state.tone.strength}%)")
+    logger.info("Tchaikovskussy backend starting up")
     logger.info(f"  Model: {state.model.provider}/{state.model.model}")
     logger.info(f"  Diffusion: {state.model.diffusion}")
     logger.info(f"  API key configured: {bool(state.model.api_key)}")
     logger.info(f"  Admin password configured: {'(custom)' if ADMIN_PASSWORD != 'h4x0r' else '(default)'}")
     yield
-    logger.info("ToneChat backend shutting down")
+    logger.info("Tchaikovskussy backend shutting down")
 
 
 # ---------------------------------------------------------------------------
@@ -102,8 +87,8 @@ async def lifespan(app: FastAPI) -> AsyncGenerator:
 # ---------------------------------------------------------------------------
 
 app = FastAPI(
-    title="ToneChat",
-    description="Tone-Field Chat — messages rewritten by LLM to match a tone profile",
+    title="Tchaikovskussy",
+    description="Communication-first multilingual chat with per-user language mediation.",
     version="0.3.0",
     lifespan=lifespan,
 )
@@ -206,15 +191,6 @@ def _model_response() -> ModelResponse:
     )
 
 
-def _tone_response() -> ToneResponse:
-    t = state.tone
-    return ToneResponse(
-        tone_name=t.tone_name,
-        description=t.description,
-        strength=t.strength,
-    )
-
-
 def _session_response(user: dict) -> SessionResponse:
     state.sanitize_user_preferences(user)
     return SessionResponse(
@@ -245,32 +221,21 @@ def _personalization_response(user: dict) -> PersonalizationResponse:
     )
 
 
-def _user_transform_signature(user: Optional[dict]) -> tuple[bool, str, bool, str]:
+def _user_transform_signature(user: Optional[dict]) -> tuple[bool, str]:
     """Return a stable personalization key for a recipient."""
     if not user:
-        return False, "", True, ""
+        return False, ""
 
     state.sanitize_user_preferences(user)
     prefs = user["preferences"]
     translation_enabled = bool(prefs.get("translation_enabled", False))
     target_language = prefs.get("perceiving_language", prefs.get("target_language", "")) if translation_enabled else ""
-    tone_enabled = bool(prefs.get("tone_enabled", True))
-    tone_prompt = ""
-    preset_id = str(prefs.get("tone_prompt_preset_id", "")).strip()
-    preset = state.get_tone_prompt_preset(preset_id)
-    if preset and preset.get("prompt"):
-        tone_prompt = preset["prompt"]
-
-    if tone_enabled and state.personalization.allow_user_tone_prompt_edit:
-        custom_prompt = str(prefs.get("tone_prompt", "")).strip()
-        tone_prompt = "\n".join(part for part in [tone_prompt, custom_prompt] if part)
-
-    return translation_enabled, target_language, tone_enabled, tone_prompt
+    return translation_enabled, target_language
 
 
-def _is_default_transform_signature(signature: tuple[bool, str, bool, str]) -> bool:
-    """Check whether a recipient can reuse the canonical room-tone output."""
-    return signature == (False, "", True, "")
+def _is_default_transform_signature(signature: tuple[bool, str]) -> bool:
+    """Check whether a recipient can reuse the stored room output."""
+    return signature == (False, "")
 
 
 def _update_user_preferences(user: dict, req: UpdatePersonalizationRequest) -> None:
@@ -301,20 +266,6 @@ def _update_user_preferences(user: dict, req: UpdatePersonalizationRequest) -> N
         prefs["perceiving_language"] = perceiving_language
         prefs["target_language"] = perceiving_language
 
-    if req.tone_enabled is not None:
-        prefs["tone_enabled"] = req.tone_enabled
-
-    if req.tone_prompt_preset_id is not None:
-        preset_id = req.tone_prompt_preset_id.strip()
-        if not state.get_tone_prompt_preset(preset_id):
-            raise HTTPException(status_code=400, detail="Selected tone prompt preset is not available.")
-        prefs["tone_prompt_preset_id"] = preset_id
-
-    if req.tone_prompt is not None:
-        if not state.personalization.allow_user_tone_prompt_edit:
-            raise HTTPException(status_code=403, detail="Custom tone prompts are disabled by admin.")
-        prefs["tone_prompt"] = req.tone_prompt.strip()[:500]
-
     state.sanitize_user_preferences(user)
     state.save_state()
 
@@ -343,13 +294,13 @@ def _guess_language_name(text: str) -> str:
 async def _build_personalized_chat_payload(
     msg: ChatMessage,
     msg_id: str,
-    signature: tuple[bool, str, bool, str],
+    signature: tuple[bool, str],
     use_diffusion: bool,
     rewrite_status: str,
     total_tokens: int,
 ) -> dict:
     """Build the final chat payload for one personalization bucket."""
-    translation_enabled, target_language, tone_enabled, tone_prompt = signature
+    translation_enabled, target_language = signature
 
     if _is_default_transform_signature(signature):
         message_text = msg.rewritten
@@ -358,9 +309,8 @@ async def _build_personalized_chat_payload(
         transformed = await transform_message(
             msg.original,
             tone=state.tone,
-            tone_enabled=tone_enabled,
+            tone_enabled=False,
             target_language=target_language if translation_enabled else None,
-            custom_tone_prompt=tone_prompt,
             source_language=msg.source_language,
         )
         message_text = transformed.get("rewritten", msg.original)
@@ -376,11 +326,11 @@ async def _build_personalized_chat_payload(
         "message": message_text,
         "original": msg.original,
         "timestamp": msg.timestamp,
-        "tone_name": msg.tone_name if tone_enabled and state.tone.strength > 0 else "",
+        "tone_name": "",
         "diffused": use_diffusion if _is_default_transform_signature(signature) else False,
         "rewrite_status": personal_status,
         "token_estimate": total_tokens,
-        "tone_applied": tone_enabled and state.tone.strength > 0,
+        "tone_applied": False,
         "translation_language": target_language if translation_enabled else None,
         "source_language": msg.source_language,
     }
@@ -425,8 +375,8 @@ async def broadcast_chat_message(
     rewrite_status: str,
     total_tokens: int,
 ) -> None:
-    """Broadcast a chat message, personalizing translation and tone per recipient."""
-    buckets: dict[tuple[bool, str, bool, str], list[WebSocket]] = {}
+    """Broadcast a chat message, personalizing translation per recipient."""
+    buckets: dict[tuple[bool, str], list[WebSocket]] = {}
 
     for ws in state.websocket_clients:
         session_id = state.websocket_sessions.get(id(ws))
@@ -519,14 +469,14 @@ async def _process_message(user: str, message: str, session_id: Optional[str] = 
       2. Stream each denoising step as `diffusion_step` events
       3. Broadcast the final `chat` event
 
-    Otherwise: standard rewrite + broadcast.
+    Otherwise: standard translation-ready processing + broadcast.
     
     Includes token tracking and rate limiting when session_id is provided.
     """
 
     timestamp = time.time()
     msg_id = str(uuid.uuid4())[:8]
-    use_diffusion = state.model.diffusion and supports_diffusion(state.model)
+    use_diffusion = False
     rewrite_status = "ok"
     rewritten = message  # Default: pass through unchanged
     tokens_in = 0
@@ -547,8 +497,8 @@ async def _process_message(user: str, message: str, session_id: Optional[str] = 
             detail=f"Token limit exceeded: you have used your maximum allocation of {state.context_settings['max_tokens_per_user']} tokens.",
         )
 
-    # Detect echo loops — if the user is feeding rewritten output back as input,
-    # skip the rewrite to prevent recursive escalation
+    # Detect echo loops — if the user is feeding transformed output back as input,
+    # skip the transform to prevent recursive escalation
     is_echo = _is_echo_of_recent_rewrite(message)
     if is_echo:
         logger.info(f"Echo detected for {user} — skipping rewrite to prevent loop")
@@ -556,49 +506,8 @@ async def _process_message(user: str, message: str, session_id: Optional[str] = 
 
     if is_echo:
         pass  # Already handled above — rewritten = message, status = passthrough
-    elif use_diffusion:
-        logger.info(f"Diffusion rewrite for {user}: {message[:80]}...")
-
-        # Estimate input tokens for diffusion path
-        from llm import build_rewrite_prompt
-        system_prompt = build_rewrite_prompt(message, state.tone)
-        tokens_in = estimate_tokens(system_prompt) + estimate_tokens(message)
-
-        # Tell default room-tone clients a diffusion process is starting
-        await broadcast_room_tone_only({
-            "type": "diffusion_start",
-            "msg_id": msg_id,
-            "user": user,
-            "original": message,
-            "timestamp": timestamp,
-            "tone_name": state.tone.tone_name,
-        })
-
-        # Stream real denoising steps from Mercury 2
-        final_text = message
-        step_count = 0
-
-        async for denoised_state in rewrite_message_diffusion(message):
-            final_text = denoised_state
-            step_count += 1
-
-            # Broadcast each intermediate state to default room-tone clients
-            await broadcast_room_tone_only({
-                "type": "diffusion_step",
-                "msg_id": msg_id,
-                "user": user,
-                "content": denoised_state,
-                "step": step_count,
-                "timestamp": timestamp,
-            })
-
-        rewritten = final_text.strip().strip('"').strip("'") if final_text else message
-        tokens_out = estimate_tokens(rewritten)
-        logger.info(f"Diffusion done ({step_count} steps): {rewritten[:80]}...")
-
     else:
-        # Standard (non-diffusion) rewrite
-        logger.info(f"Standard rewrite for {user}: {message[:80]}...")
+        logger.info(f"Standard transform for {user}: {message[:80]}...")
         result = await rewrite_message(message)
         rewritten = result["rewritten"]
         rewrite_status = result.get("rewrite_status", "ok")
@@ -606,7 +515,7 @@ async def _process_message(user: str, message: str, session_id: Optional[str] = 
         tokens_out = result.get("tokens_out", 0)
         if rewrite_status != "ok":
             logger.warning(f"Rewrite status: {rewrite_status} — {result.get('error', '')}")
-        logger.info(f"Rewritten: {rewritten[:80]}...")
+        logger.info(f"Transformed: {rewritten[:80]}...")
 
     # --- Update token stats ---
     total_tokens = tokens_in + tokens_out
@@ -625,11 +534,11 @@ async def _process_message(user: str, message: str, session_id: Optional[str] = 
         original=original_message,
         rewritten=rewritten,
         timestamp=timestamp,
-        tone_name=state.tone.tone_name,
-        tone_strength=state.tone.strength,
+        tone_name="",
+        tone_strength=0,
         tokens_in=tokens_in,
         tokens_out=tokens_out,
-        tone_applied=state.tone.strength > 0,
+        tone_applied=False,
         translation_language=None,
         source_language=source_language,
     )
@@ -660,7 +569,11 @@ async def get_status():
     return StatusResponse(
         connected_clients=len(state.websocket_clients),
         message_count=len(state.messages),
-        tone=_tone_response(),
+        tone=ToneResponse(
+            tone_name="translation-only",
+            description="Tone modification is disabled in Tchaikovskussy.",
+            strength=0,
+        ),
         model=_model_response(),
     )
 
@@ -876,41 +789,6 @@ async def get_my_stats(request: Request):
         last_active=user["last_active"],
         preferences=UserPreferences(**user["preferences"]),
     )
-
-# ---------------------------------------------------------------------------
-# Routes: Admin — Tone (protected)
-# ---------------------------------------------------------------------------
-
-@app.get("/admin/tone", response_model=ToneResponse)
-async def get_tone():
-    return _tone_response()
-
-
-@app.post("/admin/tone", response_model=ToneResponse)
-async def set_tone(req: SetToneRequest, request: Request):
-    _require_admin(request)
-
-    state.set_tone(
-        tone_name=req.tone_name,
-        description=req.description,
-        strength=req.strength,
-    )
-    logger.info(f"Tone updated: {state.tone.tone_name} ({state.tone.strength}%)")
-
-    await broadcast({
-        "type": "tone_change",
-        "tone_name": state.tone.tone_name,
-        "description": state.tone.description,
-        "strength": state.tone.strength,
-    })
-
-    return _tone_response()
-
-
-@app.get("/admin/tone/presets", response_model=TonePresetsResponse)
-async def get_tone_presets():
-    return TonePresetsResponse(presets=TONE_PRESETS)
-
 
 # ---------------------------------------------------------------------------
 # Routes: Admin — Model (protected)

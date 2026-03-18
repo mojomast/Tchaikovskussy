@@ -1,9 +1,7 @@
 import { useState, useEffect, useRef, useCallback } from "react";
-import type { ToneConfig, ModelConfig, UserSession, ContextStats, PersonalizationAccess } from "../types";
+import type { ModelConfig, UserSession, ContextStats, PersonalizationAccess } from "../types";
 import {
-  setTone,
   setModel,
-  getTonePresets,
   getProviderPresets,
   searchOpenRouterModels,
   getOpenRouterFavorites,
@@ -18,9 +16,7 @@ import {
 import type { OpenRouterModel, OpenRouterFavorite } from "../api";
 
 interface AdminPanelProps {
-  tone: ToneConfig | null;
   model: ModelConfig | null;
-  onToneUpdate: (t: ToneConfig) => void;
   onModelUpdate: (m: ModelConfig) => void;
   showOriginals: boolean;
   onToggleOriginals: () => void;
@@ -29,31 +25,21 @@ interface AdminPanelProps {
 }
 
 export function AdminPanel({
-  tone,
   model,
-  onToneUpdate,
   onModelUpdate,
   showOriginals,
   onToggleOriginals,
   personalizationAccess,
   onPersonalizationAccessUpdate,
 }: AdminPanelProps) {
-  const [tonePresets, setTonePresets] = useState<Record<string, string>>({});
   const [providerPresets, setProviderPresets] = useState<
     Record<string, { base_url: string; default_model: string }>
   >({});
 
-  // Local form state for tone
-  const [toneName, setToneName] = useState("");
-  const [toneDesc, setToneDesc] = useState("");
-  const [toneStrength, setToneStrength] = useState(100);
-
-  // Local form state for model
   const [provider, setProvider] = useState("");
   const [modelName, setModelName] = useState("");
   const [apiKey, setApiKey] = useState("");
   const [baseUrl, setBaseUrl] = useState("");
-  const [diffusion, setDiffusion] = useState(false);
   const [maxTokens, setMaxTokens] = useState(256);
   const [temperature, setTemperature] = useState(0.7);
   const [topP, setTopP] = useState(1.0);
@@ -64,21 +50,17 @@ export function AdminPanel({
   const [saving, setSaving] = useState(false);
   const [expanded, setExpanded] = useState(false);
 
-  // --- Context management state ---
   const [contextStats, setContextStats] = useState<ContextStats | null>(null);
   const [ctxMaxMessages, setCtxMaxMessages] = useState(500);
   const [ctxMaxTokens, setCtxMaxTokens] = useState(100000);
   const [confirmReset, setConfirmReset] = useState(false);
   const [ctxSaving, setCtxSaving] = useState(false);
 
-  // --- User management state ---
   const [users, setUsers] = useState<UserSession[]>([]);
   const [usersLoading, setUsersLoading] = useState(false);
   const [languageListInput, setLanguageListInput] = useState("");
   const [personalizationSaving, setPersonalizationSaving] = useState(false);
-  const [tonePromptPresetText, setTonePromptPresetText] = useState("");
 
-  // OpenRouter model search state
   const [modelSearchQuery, setModelSearchQuery] = useState("");
   const [modelSearchResults, setModelSearchResults] = useState<OpenRouterModel[]>([]);
   const [modelSearchTotal, setModelSearchTotal] = useState(0);
@@ -87,7 +69,6 @@ export function AdminPanel({
   const [favorites, setFavorites] = useState<OpenRouterFavorite[]>([]);
   const searchTimeoutRef = useRef<ReturnType<typeof window.setTimeout> | null>(null);
 
-  // Debounced search for OpenRouter models
   const doModelSearch = useCallback(async (query: string) => {
     setModelSearching(true);
     try {
@@ -112,16 +93,13 @@ export function AdminPanel({
     };
   }, [modelSearchQuery, showModelSearch, doModelSearch]);
 
-  // Load presets on mount
   useEffect(() => {
-    getTonePresets().then(setTonePresets).catch(console.error);
     getProviderPresets().then(setProviderPresets).catch(console.error);
     getOpenRouterFavorites()
       .then((res) => setFavorites(res.favorites))
       .catch(console.error);
   }, []);
 
-  // Load context stats and users on mount, auto-refresh every 10s
   useEffect(() => {
     const fetchAdmin = () => {
       getContextStats()
@@ -130,35 +108,27 @@ export function AdminPanel({
           setCtxMaxMessages(stats.max_messages);
           setCtxMaxTokens(stats.max_tokens_per_user);
         })
-        .catch(() => { /* endpoint may not exist yet */ });
+        .catch(() => {});
+
       setUsersLoading(true);
       getUsers()
         .then((data) => {
           setUsers(data.users ?? []);
         })
-        .catch(() => { /* ignore */ })
+        .catch(() => {})
         .finally(() => setUsersLoading(false));
     };
+
     fetchAdmin();
     const interval = setInterval(fetchAdmin, 10000);
     return () => clearInterval(interval);
   }, []);
-
-  // Sync from props
-  useEffect(() => {
-    if (tone) {
-      setToneName(tone.tone_name);
-      setToneDesc(tone.description);
-      setToneStrength(tone.strength);
-    }
-  }, [tone]);
 
   useEffect(() => {
     if (model) {
       setProvider(model.provider);
       setModelName(model.model);
       setBaseUrl(model.base_url);
-      setDiffusion(model.diffusion);
       setMaxTokens(model.max_tokens);
       setTemperature(model.temperature);
       setTopP(model.top_p);
@@ -171,19 +141,8 @@ export function AdminPanel({
   useEffect(() => {
     if (personalizationAccess) {
       setLanguageListInput(personalizationAccess.available_languages.join(", "));
-      setTonePromptPresetText(
-        personalizationAccess.tone_prompt_presets
-          .map((preset) => `${preset.id}|${preset.label}|${preset.prompt}`)
-          .join("\n")
-      );
     }
   }, [personalizationAccess]);
-
-  const handleTonePreset = (name: string) => {
-    setToneName(name);
-    const desc = tonePresets[name];
-    if (desc) setToneDesc(desc);
-  };
 
   const handleProviderPreset = (name: string) => {
     setProvider(name);
@@ -191,18 +150,6 @@ export function AdminPanel({
     if (preset) {
       setBaseUrl(preset.base_url);
       setModelName(preset.default_model);
-    }
-  };
-
-  const saveTone = async () => {
-    setSaving(true);
-    try {
-      const updated = await setTone(toneName, toneDesc, toneStrength);
-      onToneUpdate(updated);
-    } catch (err) {
-      console.error("Failed to save tone:", err);
-    } finally {
-      setSaving(false);
     }
   };
 
@@ -214,7 +161,7 @@ export function AdminPanel({
         model: modelName,
         api_key: apiKey || undefined,
         base_url: baseUrl || undefined,
-        diffusion,
+        diffusion: false,
         max_tokens: maxTokens,
         temperature,
         top_p: topP,
@@ -231,12 +178,10 @@ export function AdminPanel({
     }
   };
 
-  // --- Context management handlers ---
   const handleResetContext = async () => {
     try {
       await resetContext();
       setConfirmReset(false);
-      // Refresh stats
       getContextStats().then(setContextStats).catch(() => {});
     } catch (err) {
       console.error("Failed to reset context:", err);
@@ -250,8 +195,7 @@ export function AdminPanel({
         max_messages: ctxMaxMessages,
         max_tokens_per_user: ctxMaxTokens,
       });
-      // Refresh stats
-      getContextStats().then(setContextStats).catch(() => { /* ignore */ });
+      getContextStats().then(setContextStats).catch(() => {});
     } catch (err) {
       console.error("Failed to save context settings:", err);
     } finally {
@@ -259,13 +203,10 @@ export function AdminPanel({
     }
   };
 
-  // --- User management handlers ---
   const handleSetRole = async (userId: string, role: "user" | "admin") => {
     try {
       await setUserRole(userId, role);
-      setUsers((prev) =>
-        prev.map((u) => (u.user_id === userId ? { ...u, role } : u))
-      );
+      setUsers((prev) => prev.map((u) => (u.user_id === userId ? { ...u, role } : u)));
     } catch (err) {
       console.error("Failed to set role:", err);
     }
@@ -287,22 +228,8 @@ export function AdminPanel({
         .split(",")
         .map((language) => language.trim())
         .filter(Boolean);
-      const presets = tonePromptPresetText
-        .split("\n")
-        .map((line) => line.trim())
-        .filter(Boolean)
-        .map((line) => {
-          const [id = "", label = "", ...promptParts] = line.split("|");
-          return {
-            id: id.trim(),
-            label: label.trim(),
-            prompt: promptParts.join("|").trim(),
-          };
-        });
       const updated = await setPersonalizationAccess({
         available_languages: languages,
-        allow_user_tone_prompt_edit: false,
-        tone_prompt_presets: presets,
       });
       onPersonalizationAccessUpdate(updated);
     } catch (err) {
@@ -335,85 +262,6 @@ export function AdminPanel({
       </div>
 
       <div className="flex-1 px-4 py-4 space-y-6 overflow-y-auto">
-        {/* ---- TONE SECTION ---- */}
-        <section>
-            <h3 className="text-sm font-semibold text-gray-300 mb-3 uppercase tracking-wide">
-              Legacy Style Layer
-            </h3>
-
-          <div className="flex flex-wrap gap-1.5 mb-3">
-            {Object.keys(tonePresets).map((name) => (
-              <button
-                key={name}
-                onClick={() => handleTonePreset(name)}
-                className={`px-2.5 py-1 text-xs rounded-md border transition-colors ${
-                  toneName === name
-                    ? "bg-indigo-600/30 border-indigo-500 text-indigo-300"
-                    : "bg-gray-800 border-gray-700 text-gray-400 hover:border-gray-600"
-                }`}
-              >
-                {name}
-              </button>
-            ))}
-          </div>
-
-          <div className="space-y-3">
-            <div>
-              <label className={labelClass}>Tone Name</label>
-              <input
-                type="text"
-                value={toneName}
-                onChange={(e) => setToneName(e.target.value)}
-                className={inputClass}
-                placeholder="e.g. friendly"
-              />
-            </div>
-
-            <div>
-              <label className={labelClass}>Description</label>
-              <textarea
-                value={toneDesc}
-                onChange={(e) => setToneDesc(e.target.value)}
-                rows={2}
-                className={`${inputClass} resize-none`}
-                placeholder="Describe the tone..."
-              />
-            </div>
-
-            <div>
-              <label className={labelClass}>
-                Strength: {toneStrength}%
-                <span className="text-gray-600 ml-1">
-                  {toneStrength === 0
-                    ? "(raw)"
-                    : toneStrength < 50
-                      ? "(light)"
-                      : toneStrength < 100
-                        ? "(moderate)"
-                        : "(full)"}
-                </span>
-              </label>
-              <input
-                type="range"
-                min={0}
-                max={100}
-                value={toneStrength}
-                onChange={(e) => setToneStrength(Number(e.target.value))}
-                className="w-full accent-indigo-500"
-              />
-            </div>
-
-            <button
-              onClick={saveTone}
-              disabled={saving || !toneName}
-              className={`${btnClass} bg-indigo-600 text-white hover:bg-indigo-500`}
-            >
-              {saving ? "Saving..." : "Apply Tone"}
-            </button>
-          </div>
-        </section>
-
-        {/* ---- MODEL SECTION ---- */}
         <section>
           <h3 className="text-sm font-semibold text-gray-300 mb-3 uppercase tracking-wide">
             Model Configuration
@@ -442,7 +290,7 @@ export function AdminPanel({
                 value={modelName}
                 onChange={(e) => setModelName(e.target.value)}
                 className={inputClass}
-                placeholder="e.g. mercury-2"
+                placeholder="e.g. gpt-4o-mini"
               />
               {provider === "openrouter" && (
                 <button
@@ -458,7 +306,6 @@ export function AdminPanel({
                 </button>
               )}
 
-              {/* OpenRouter model search dropdown */}
               {showModelSearch && provider === "openrouter" && (
                 <div className="mt-2 border border-gray-700 rounded-lg bg-gray-900/80 overflow-hidden">
                   <div className="p-2 border-b border-gray-800">
@@ -466,14 +313,12 @@ export function AdminPanel({
                       type="text"
                       value={modelSearchQuery}
                       onChange={(e) => setModelSearchQuery(e.target.value)}
-                      className="w-full bg-gray-800 text-white text-xs rounded px-2.5 py-1.5 border border-gray-700 
-                                 focus:outline-none focus:border-indigo-500 transition-colors"
-                      placeholder="Search models... (e.g. claude, llama, gpt)"
+                      className="w-full bg-gray-800 text-white text-xs rounded px-2.5 py-1.5 border border-gray-700 focus:outline-none focus:border-indigo-500 transition-colors"
+                      placeholder="Search models..."
                       autoFocus
                     />
                   </div>
                   <div className="max-h-72 overflow-y-auto">
-                    {/* Favorites section — shown when search is empty */}
                     {!modelSearchQuery && favorites.length > 0 && (
                       <>
                         <div className="px-3 py-1.5 bg-gray-800/50 border-b border-gray-800">
@@ -491,52 +336,31 @@ export function AdminPanel({
                                 setShowModelSearch(false);
                                 setModelSearchQuery("");
                               }}
-                              className={`w-full text-left px-3 py-2 text-xs border-b border-gray-800/50 
-                                          hover:bg-gray-800 transition-colors ${
-                                            isSelected ? "bg-indigo-900/30 border-l-2 border-l-indigo-500" : ""
-                                          }`}
+                              className={`w-full text-left px-3 py-2 text-xs border-b border-gray-800/50 hover:bg-gray-800 transition-colors ${
+                                isSelected ? "bg-indigo-900/30 border-l-2 border-l-indigo-500" : ""
+                              }`}
                             >
                               <div className="flex items-center gap-1.5">
                                 <span className="text-amber-400/60">*</span>
-                                <span className="font-medium text-gray-200 truncate">
-                                  {fav.name}
-                                </span>
+                                <span className="font-medium text-gray-200 truncate">{fav.name}</span>
                               </div>
-                              <div className="text-gray-600 truncate mt-0.5 ml-4">
-                                {fav.id}
-                              </div>
-                              <div className="text-gray-500 mt-0.5 ml-4 leading-snug">
-                                {fav.why}
-                              </div>
+                              <div className="text-gray-600 truncate mt-0.5 ml-4">{fav.id}</div>
+                              <div className="text-gray-500 mt-0.5 ml-4 leading-snug">{fav.why}</div>
                             </button>
                           );
                         })}
-                        <div className="px-3 py-1.5 bg-gray-800/50 border-b border-gray-800">
-                          <span className="text-xs font-semibold text-gray-500 uppercase tracking-wide">
-                            All Models
-                          </span>
-                          <span className="text-xs text-gray-600 ml-2">
-                            {modelSearching
-                              ? "loading..."
-                              : `${modelSearchTotal} available`}
-                          </span>
-                        </div>
                       </>
                     )}
-                    {/* Search status when query is active */}
+
                     {modelSearchQuery && (
-                      <div className="px-3 py-1.5 bg-gray-800/50 border-b border-gray-800">
-                        <span className="text-xs text-gray-500">
-                          {modelSearching
-                            ? "Searching..."
-                            : `${modelSearchTotal} result${modelSearchTotal !== 1 ? "s" : ""}`}
-                        </span>
+                      <div className="px-3 py-1.5 bg-gray-800/50 border-b border-gray-800 text-xs text-gray-500">
+                        {modelSearching
+                          ? "Searching..."
+                          : `${modelSearchTotal} result${modelSearchTotal !== 1 ? "s" : ""}`}
                       </div>
                     )}
-                    {/* Search results / all models */}
+
                     {modelSearchResults.map((m) => {
-                      const promptCost = parseFloat(m.prompt_price) * 1_000_000;
-                      const completionCost = parseFloat(m.completion_price) * 1_000_000;
                       const isSelected = modelName === m.id;
                       return (
                         <button
@@ -546,40 +370,18 @@ export function AdminPanel({
                             setShowModelSearch(false);
                             setModelSearchQuery("");
                           }}
-                          className={`w-full text-left px-3 py-2 text-xs border-b border-gray-800/50 
-                                      hover:bg-gray-800 transition-colors ${
-                                        isSelected ? "bg-indigo-900/30 border-l-2 border-l-indigo-500" : ""
-                                      }`}
+                          className={`w-full text-left px-3 py-2 text-xs border-b border-gray-800/50 hover:bg-gray-800 transition-colors ${
+                            isSelected ? "bg-indigo-900/30 border-l-2 border-l-indigo-500" : ""
+                          }`}
                         >
-                          <div className="font-medium text-gray-200 truncate">
-                            {m.name}
-                          </div>
-                          <div className="flex items-center gap-2 mt-0.5 text-gray-500">
-                            <span className="text-gray-600 truncate">{m.id}</span>
-                            <span className="text-gray-700">|</span>
-                            <span>{(m.context_length / 1000).toFixed(0)}k ctx</span>
-                            {promptCost > 0 && (
-                              <>
-                                <span className="text-gray-700">|</span>
-                                <span>
-                                  ${promptCost.toFixed(2)}/{completionCost.toFixed(2)} per 1M
-                                </span>
-                              </>
-                            )}
-                            {promptCost === 0 && (
-                              <>
-                                <span className="text-gray-700">|</span>
-                                <span className="text-green-500">free</span>
-                              </>
-                            )}
-                          </div>
+                          <div className="font-medium text-gray-200 truncate">{m.name}</div>
+                          <div className="text-gray-600 truncate mt-0.5">{m.id}</div>
                         </button>
                       );
                     })}
+
                     {modelSearchResults.length === 0 && !modelSearching && (
-                      <div className="px-3 py-4 text-xs text-gray-600 text-center">
-                        No models found
-                      </div>
+                      <div className="px-3 py-4 text-xs text-gray-600 text-center">No models found</div>
                     )}
                   </div>
                 </div>
@@ -593,11 +395,7 @@ export function AdminPanel({
                 value={apiKey}
                 onChange={(e) => setApiKey(e.target.value)}
                 className={inputClass}
-                placeholder={
-                  model?.has_api_key
-                    ? "Key configured (enter to change)"
-                    : "sk-..."
-                }
+                placeholder={model?.has_api_key ? "Key configured (enter to change)" : "sk-..."}
               />
             </div>
 
@@ -612,7 +410,6 @@ export function AdminPanel({
               />
             </div>
 
-            {/* ---- MAX TOKENS ---- */}
             <div>
               <label className={labelClass}>
                 Max Tokens: <span className="font-mono text-indigo-400">{maxTokens}</span>
@@ -639,51 +436,8 @@ export function AdminPanel({
                   className="w-20 bg-gray-800 text-white text-xs font-mono rounded px-2 py-1.5 border border-gray-700 focus:outline-none focus:border-indigo-500 transition-colors"
                 />
               </div>
-              <div className="flex justify-between mt-1">
-                {[32, 128, 256, 512, 1024, 2048, 4096].map((v) => (
-                  <button
-                    key={v}
-                    onClick={() => setMaxTokens(v)}
-                    className={`text-[10px] px-1.5 py-0.5 rounded transition-colors ${
-                      maxTokens === v
-                        ? "bg-indigo-600/30 text-indigo-300 border border-indigo-500/50"
-                        : "text-gray-600 hover:text-gray-400"
-                    }`}
-                  >
-                    {v >= 1024 ? `${v / 1024}k` : v}
-                  </button>
-                ))}
-              </div>
             </div>
 
-            {/* ---- DIFFUSION TOGGLE ---- */}
-            <div className="border border-purple-500/20 rounded-lg p-3 bg-purple-900/10">
-              <label className="flex items-center gap-2 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={diffusion}
-                  onChange={(e) => setDiffusion(e.target.checked)}
-                  className="accent-purple-500"
-                />
-                <span className="text-sm font-medium text-purple-300">
-                  Real diffusion streaming
-                </span>
-              </label>
-              <p className="text-xs text-gray-500 mt-1.5 ml-5">
-                Stream Mercury 2's actual denoising steps to the chat.
-                Watch text resolve from noise through the model's real
-                diffusion process. Requires Inception provider.
-              </p>
-              {model && !model.diffusion_available && diffusion && (
-                <p className="text-xs text-amber-400 mt-1.5 ml-5">
-                  Current provider ({model.provider}) does not support
-                  diffusion streaming. Switch to "inception" provider
-                  for real diffusion.
-                </p>
-              )}
-            </div>
-
-            {/* Advanced toggle */}
             <button
               onClick={() => setExpanded(!expanded)}
               className="text-xs text-gray-500 hover:text-gray-300 transition-colors"
@@ -704,27 +458,19 @@ export function AdminPanel({
                     className={inputClass}
                   />
                 </div>
-
                 <div>
-                  <label className={labelClass}>
-                    Temperature: {temperature.toFixed(2)}
-                  </label>
+                  <label className={labelClass}>Temperature: {temperature.toFixed(2)}</label>
                   <input
                     type="range"
                     min={0}
                     max={200}
                     value={temperature * 100}
-                    onChange={(e) =>
-                      setTemperature(Number(e.target.value) / 100)
-                    }
+                    onChange={(e) => setTemperature(Number(e.target.value) / 100)}
                     className="w-full accent-indigo-500"
                   />
                 </div>
-
                 <div>
-                  <label className={labelClass}>
-                    Top P: {topP.toFixed(2)}
-                  </label>
+                  <label className={labelClass}>Top P: {topP.toFixed(2)}</label>
                   <input
                     type="range"
                     min={0}
@@ -734,35 +480,25 @@ export function AdminPanel({
                     className="w-full accent-indigo-500"
                   />
                 </div>
-
                 <div>
-                  <label className={labelClass}>
-                    Frequency Penalty: {freqPenalty.toFixed(2)}
-                  </label>
+                  <label className={labelClass}>Frequency Penalty: {freqPenalty.toFixed(2)}</label>
                   <input
                     type="range"
                     min={-200}
                     max={200}
                     value={freqPenalty * 100}
-                    onChange={(e) =>
-                      setFreqPenalty(Number(e.target.value) / 100)
-                    }
+                    onChange={(e) => setFreqPenalty(Number(e.target.value) / 100)}
                     className="w-full accent-indigo-500"
                   />
                 </div>
-
                 <div>
-                  <label className={labelClass}>
-                    Presence Penalty: {presPenalty.toFixed(2)}
-                  </label>
+                  <label className={labelClass}>Presence Penalty: {presPenalty.toFixed(2)}</label>
                   <input
                     type="range"
                     min={-200}
                     max={200}
                     value={presPenalty * 100}
-                    onChange={(e) =>
-                      setPresPenalty(Number(e.target.value) / 100)
-                    }
+                    onChange={(e) => setPresPenalty(Number(e.target.value) / 100)}
                     className="w-full accent-indigo-500"
                   />
                 </div>
@@ -779,11 +515,8 @@ export function AdminPanel({
           </div>
         </section>
 
-        {/* ---- DISPLAY OPTIONS ---- */}
         <section>
-          <h3 className="text-sm font-semibold text-gray-300 mb-3 uppercase tracking-wide">
-            Display
-          </h3>
+          <h3 className="text-sm font-semibold text-gray-300 mb-3 uppercase tracking-wide">Display</h3>
           <label className="flex items-center gap-2 cursor-pointer">
             <input
               type="checkbox"
@@ -791,19 +524,13 @@ export function AdminPanel({
               onChange={onToggleOriginals}
               className="accent-indigo-500"
             />
-            <span className="text-sm text-gray-400">
-              Show original messages
-            </span>
+            <span className="text-sm text-gray-400">Show original messages</span>
           </label>
         </section>
 
-        {/* ---- CONTEXT MANAGEMENT ---- */}
         <section>
-          <h3 className="text-sm font-semibold text-gray-300 mb-3 uppercase tracking-wide">
-            Context Management
-          </h3>
+          <h3 className="text-sm font-semibold text-gray-300 mb-3 uppercase tracking-wide">Context Management</h3>
           <div className="space-y-3">
-            {/* Current stats */}
             {contextStats && (
               <div className="border border-gray-800 rounded-lg p-3 bg-gray-900/30 space-y-1">
                 <div className="flex items-center justify-between text-xs">
@@ -816,25 +543,14 @@ export function AdminPanel({
                 <div className="w-full bg-gray-800 rounded-full h-1.5">
                   <div
                     className="bg-indigo-500 h-1.5 rounded-full transition-all"
-                    style={{
-                      width: `${Math.min(100, (contextStats.message_count / contextStats.max_messages) * 100)}%`,
-                    }}
+                    style={{ width: `${Math.min(100, (contextStats.message_count / contextStats.max_messages) * 100)}%` }}
                   />
-                </div>
-                <div className="flex items-center justify-between text-xs mt-2">
-                  <span className="text-gray-500">Total tokens</span>
-                  <span className="font-mono text-gray-300">
-                    {contextStats.total_tokens.toLocaleString()}
-                  </span>
                 </div>
               </div>
             )}
 
-            {/* Limits */}
             <div>
-              <label className={labelClass}>
-                Max Messages: <span className="font-mono">{ctxMaxMessages}</span>
-              </label>
+              <label className={labelClass}>Max Messages: <span className="font-mono">{ctxMaxMessages}</span></label>
               <input
                 type="range"
                 min={50}
@@ -845,10 +561,9 @@ export function AdminPanel({
                 className="w-full accent-indigo-500"
               />
             </div>
+
             <div>
-              <label className={labelClass}>
-                Max Tokens/User: <span className="font-mono">{ctxMaxTokens.toLocaleString()}</span>
-              </label>
+              <label className={labelClass}>Max Tokens/User: <span className="font-mono">{ctxMaxTokens.toLocaleString()}</span></label>
               <input
                 type="range"
                 min={10000}
@@ -868,7 +583,6 @@ export function AdminPanel({
               {ctxSaving ? "Saving..." : "Apply Limits"}
             </button>
 
-            {/* Reset button */}
             {!confirmReset ? (
               <button
                 onClick={() => setConfirmReset(true)}
@@ -895,28 +609,18 @@ export function AdminPanel({
           </div>
         </section>
 
-        {/* ---- USER MANAGEMENT ---- */}
         <section>
           <h3 className="text-sm font-semibold text-gray-300 mb-3 uppercase tracking-wide">
             Users
-            {usersLoading && (
-              <span className="ml-2 text-gray-600 font-normal normal-case">loading...</span>
-            )}
+            {usersLoading && <span className="ml-2 text-gray-600 font-normal normal-case">loading...</span>}
           </h3>
           <div className="space-y-2">
-            {users.length === 0 && !usersLoading && (
-              <p className="text-xs text-gray-600">No active users</p>
-            )}
+            {users.length === 0 && !usersLoading && <p className="text-xs text-gray-600">No active users</p>}
             {users.map((u) => (
-              <div
-                key={u.user_id}
-                className="border border-gray-800 rounded-lg p-2.5 bg-gray-900/30"
-              >
+              <div key={u.user_id} className="border border-gray-800 rounded-lg p-2.5 bg-gray-900/30">
                 <div className="flex items-center justify-between mb-1">
                   <div className="flex items-center gap-1.5">
-                    <span className="text-xs font-medium text-gray-200">
-                      {u.username}
-                    </span>
+                    <span className="text-xs font-medium text-gray-200">{u.username}</span>
                     <span
                       className={`px-1.5 py-0.5 text-[10px] rounded ${
                         u.role === "admin"
@@ -927,26 +631,16 @@ export function AdminPanel({
                       {u.role}
                     </span>
                   </div>
-                  <span className="text-[10px] text-gray-600">
-                    {formatRelativeTime(u.last_active)}
-                  </span>
+                  <span className="text-[10px] text-gray-600">{formatRelativeTime(u.last_active)}</span>
                 </div>
-
                 <div className="flex items-center gap-3 text-[10px] text-gray-500 mb-2">
-                  <span>
-                    <span className="font-mono text-gray-400">{u.total_messages}</span> msgs
-                  </span>
-                  <span>
-                    <span className="font-mono text-gray-400">{u.total_tokens_used.toLocaleString()}</span> tok
-                  </span>
+                  <span><span className="font-mono text-gray-400">{u.total_messages}</span> msgs</span>
+                  <span><span className="font-mono text-gray-400">{u.total_tokens_used.toLocaleString()}</span> tok</span>
                 </div>
-
                 <div className="flex items-center gap-2">
                   <select
                     value={u.role}
-                    onChange={(e) =>
-                      handleSetRole(u.user_id, e.target.value as "user" | "admin")
-                    }
+                    onChange={(e) => handleSetRole(u.user_id, e.target.value as "user" | "admin")}
                     className="flex-1 bg-gray-800 text-gray-300 text-[10px] rounded px-1.5 py-1 border border-gray-700 focus:outline-none focus:border-indigo-500"
                   >
                     <option value="user">user</option>
@@ -965,9 +659,7 @@ export function AdminPanel({
         </section>
 
         <section>
-          <h3 className="text-sm font-semibold text-gray-300 mb-3 uppercase tracking-wide">
-            BabelFish Access
-          </h3>
+          <h3 className="text-sm font-semibold text-gray-300 mb-3 uppercase tracking-wide">BabelFish Access</h3>
           <div className="space-y-3">
             <div>
               <label className={labelClass}>Allowed Languages</label>
@@ -983,20 +675,6 @@ export function AdminPanel({
               </p>
             </div>
 
-            <div>
-              <label className={labelClass}>Tone Prompt Presets</label>
-              <textarea
-                value={tonePromptPresetText}
-                onChange={(e) => setTonePromptPresetText(e.target.value)}
-                rows={5}
-                className={`${inputClass} resize-none`}
-                placeholder="none|None|"
-              />
-              <p className="text-xs text-gray-600 mt-1">
-                Reserved for future tone work. BabelFish language controls are the primary feature now.
-              </p>
-            </div>
-
             <button
               onClick={handleSavePersonalizationAccess}
               disabled={personalizationSaving}
@@ -1007,25 +685,11 @@ export function AdminPanel({
           </div>
         </section>
 
-        {/* ---- STATUS ---- */}
         {model && (
           <section className="text-xs text-gray-600 space-y-1 pb-4">
-            <div>
-              Provider: {model.provider} | Model: {model.model}
-            </div>
-            <div>
-              API Key: {model.has_api_key ? "configured" : "not set"} |
-              Max Tokens: {model.max_tokens}
-            </div>
-            <div>
-              Diffusion: {model.diffusion ? "ON" : "off"}
-              {model.diffusion && !model.diffusion_available && " (unavailable on this provider)"}
-              {model.diffusion && model.diffusion_available && " (active)"}
-            </div>
-            <div>
-              Temp: {model.temperature} | Top P: {model.top_p} | Timeout:{" "}
-              {model.timeout}s
-            </div>
+            <div>Provider: {model.provider} | Model: {model.model}</div>
+            <div>API Key: {model.has_api_key ? "configured" : "not set"} | Max Tokens: {model.max_tokens}</div>
+            <div>Temp: {model.temperature} | Top P: {model.top_p} | Timeout: {model.timeout}s</div>
           </section>
         )}
       </div>

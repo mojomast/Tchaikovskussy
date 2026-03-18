@@ -2,7 +2,7 @@
 
 Tchaikovskussy is a communication-first multilingual chat app. Each person chooses the language they want to write in and the language they want to read in, and the system acts like a BabelFish middle layer so people across languages can talk naturally.
 
-This branch is the transition branch from the older tone-heavy product into a cleaner communication tool. Some legacy style-layer controls still exist in the admin/backend, but the product direction here is language mediation first.
+This branch is now focused on multilingual communication. Tone modification is no longer part of the product experience. Admin controls remain for provider/model management, language access, user management, and context controls.
 
 ## Core Idea
 
@@ -25,7 +25,7 @@ People using different languages can converse in one room
 - separate user preferences for `speaking_language` and `perceiving_language`
 - admin-managed allowed languages
 - unilateral translation for each recipient
-- legacy tone/style features kept only temporarily while this is forked into a new repo
+- admin-controlled model/provider selection remains available
 
 Planned repo destination for the new product:
 - `mojomast/Tchaikovskussy`
@@ -88,7 +88,6 @@ The UI includes a built-in `Help` panel that explains:
 3. Configure:
    - model/provider
    - allowed languages
-   - any temporary legacy style-layer settings still needed during migration
 
 ## BabelFish Preferences
 
@@ -102,15 +101,17 @@ This creates a unilateral translation model:
 - one sender writes once
 - each recipient receives a version translated for them
 
-## Current Branch Notes
+## Admin Controls
 
-This branch still contains some legacy implementation pieces from the older product:
+The admin panel keeps the controls that matter for a communication tool:
 
-- room tone config
-- optional style/tone transformation pipeline
-- diffusion-related model settings
-
-Those are not the long-term point of Tchaikovskussy. The fork should progressively strip those out and keep only the multilingual communication stack.
+- provider selection
+- model selection
+- API key management
+- advanced model parameters
+- allowed languages for users
+- user management
+- context/reset controls
 
 ## API Highlights
 
@@ -150,11 +151,7 @@ Example admin payload:
 
 ```json
 {
-  "available_languages": ["English", "Spanish", "German", "Japanese"],
-  "allow_user_tone_prompt_edit": false,
-  "tone_prompt_presets": [
-    { "id": "none", "label": "None", "prompt": "" }
-  ]
+  "available_languages": ["English", "Spanish", "German", "Japanese"]
 }
 ```
 
@@ -163,11 +160,11 @@ Example admin payload:
 Implemented on this branch:
 - BabelFish-style speak/hear language settings
 - admin-controlled language availability
+- admin-controlled provider/model configuration
 - personalized recipient-side translation flow
 - updated UI copy toward communication-first chat
+- built-in help panel for users
 
 Still to do for the full fork:
-- remove remaining tone/style code paths entirely
 - rename repo/package/service identifiers away from ToneChat
-- simplify admin UI around language mediation only
-- migrate this branch into `mojomast/Tchaikovskussy`
+- continue trimming remaining backend compatibility fields tied to the old product history

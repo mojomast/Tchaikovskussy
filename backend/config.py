@@ -262,7 +262,7 @@ class ModelConfig(BaseModel):
 
 class PersonalizationAccessConfig(BaseModel):
     available_languages: list[str] = Field(default_factory=lambda: DEFAULT_ALLOWED_LANGUAGES.copy())
-    allow_user_tone_prompt_edit: bool = True
+    allow_user_tone_prompt_edit: bool = False
     tone_prompt_presets: list[dict[str, str]] = Field(default_factory=lambda: [preset.copy() for preset in DEFAULT_TONE_PROMPT_PRESETS])
 
 
@@ -321,9 +321,9 @@ class AppState:
         prefs.setdefault("speaking_language", legacy_target_language or self.default_speaking_language())
         prefs.setdefault("perceiving_language", legacy_target_language or self.default_perceiving_language())
         prefs.setdefault("target_language", prefs.get("perceiving_language", self.default_perceiving_language()))
-        prefs.setdefault("tone_enabled", True)
-        prefs.setdefault("tone_prompt_preset_id", self.default_tone_prompt_preset_id())
-        prefs.setdefault("tone_prompt", "")
+        prefs["tone_enabled"] = False
+        prefs["tone_prompt_preset_id"] = self.default_tone_prompt_preset_id()
+        prefs["tone_prompt"] = ""
 
         speaking_language = str(prefs.get("speaking_language", "")).strip()
         perceiving_language = str(prefs.get("perceiving_language", "")).strip()
@@ -341,7 +341,7 @@ class AppState:
         prefs["target_language"] = prefs["perceiving_language"]
 
         prefs["translation_enabled"] = bool(prefs.get("translation_enabled", False))
-        prefs["tone_enabled"] = bool(prefs.get("tone_enabled", True))
+        prefs["tone_enabled"] = False
 
         preset_id = str(prefs.get("tone_prompt_preset_id", "")).strip()
         if not self.get_tone_prompt_preset(preset_id):
@@ -349,9 +349,7 @@ class AppState:
         else:
             prefs["tone_prompt_preset_id"] = preset_id
 
-        prefs["tone_prompt"] = str(prefs.get("tone_prompt", "")).strip()[:500]
-        if not self.personalization.allow_user_tone_prompt_edit:
-            prefs["tone_prompt"] = ""
+        prefs["tone_prompt"] = ""
 
     def serialize_state(self) -> dict:
         return {
@@ -528,7 +526,7 @@ class AppState:
                 "speaking_language": self.default_speaking_language(),
                 "perceiving_language": self.default_perceiving_language(),
                 "target_language": self.default_perceiving_language(),
-                "tone_enabled": True,
+                "tone_enabled": False,
                 "tone_prompt_preset_id": self.default_tone_prompt_preset_id(),
                 "tone_prompt": "",
             },

@@ -1,4 +1,4 @@
-import { useState, useCallback, useEffect, useRef } from "react";
+import { useState, useCallback, useEffect } from "react";
 import { Chat } from "./components/Chat";
 import { AdminPanel } from "./components/AdminPanel";
 import { useWebSocket } from "./hooks/useWebSocket";
@@ -14,7 +14,6 @@ import {
 } from "./api";
 import type {
   ChatMessage,
-  ToneConfig,
   ModelConfig,
   WSMessage,
   DiffusingMessage,
@@ -28,7 +27,6 @@ import type {
 function App() {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [displayMessages, setDisplayMessages] = useState<DisplayMessage[]>([]);
-  const [tone, setTone] = useState<ToneConfig | null>(null);
   const [model, setModel] = useState<ModelConfig | null>(null);
   const [username, setUsername] = useState("");
   const [enteredChat, setEnteredChat] = useState(false);
@@ -41,7 +39,6 @@ function App() {
   const [showHelp, setShowHelp] = useState(false);
   const [joinError, setJoinError] = useState("");
 
-  // Session from backend auth
   const [session, setSession] = useState<UserSession | null>(null);
   const [myStats, setMyStats] = useState<MyStatsResponse | null>(null);
   const [preferences, setPreferences] = useState<UserPreferences | null>(null);
@@ -49,26 +46,15 @@ function App() {
   const [preferencesSaving, setPreferencesSaving] = useState(false);
   const [preferencesError, setPreferencesError] = useState("");
 
-  // Live stats from WS stats_update events
-  const [liveStats, setLiveStats] = useState<{
-    total_messages: number;
-    total_tokens: number;
-    active_users: number;
-  }>({ total_messages: 0, total_tokens: 0, active_users: 0 });
+  const [liveStats, setLiveStats] = useState({
+    total_messages: 0,
+    total_tokens: 0,
+    active_users: 0,
+  });
 
-  // Track messages currently being diffused (real denoising in progress)
-  const [diffusing, setDiffusing] = useState<Map<string, DiffusingMessage>>(
-    new Map()
-  );
-
-  // Pipeline state for the local user's last sent message
+  const [diffusing, setDiffusing] = useState<Map<string, DiffusingMessage>>(new Map());
   const [pipeline, setPipeline] = useState<string | null>(null);
 
-  // Ref to avoid stale closures
-  const diffusingRef = useRef(diffusing);
-  diffusingRef.current = diffusing;
-
-  // Helper: add a system message to the display
   const addSystemMessage = useCallback((text: string) => {
     const sysMsg: DisplayMessage = {
       kind: "system",
@@ -79,15 +65,15 @@ function App() {
     setDisplayMessages((prev) => [...prev, sysMsg]);
   }, []);
 
-  const applyHistory = useCallback((msgs: Array<{ user: string; original: string; rewritten: string; timestamp: number; tone_name: string; token_estimate?: number; tone_applied?: boolean; translation_language?: string | null; source_language?: string | null }>) => {
+  const applyHistory = useCallback((msgs: Array<{ user: string; original: string; rewritten: string; timestamp: number; token_estimate?: number; translation_language?: string | null; source_language?: string | null }>) => {
     const chatMsgs: ChatMessage[] = msgs.map((m) => ({
       user: m.user,
       message: m.rewritten,
       original: m.original,
       timestamp: m.timestamp,
-      tone_name: m.tone_name,
+      tone_name: "",
       token_estimate: m.token_estimate,
-      tone_applied: m.tone_applied,
+      tone_applied: false,
       translation_language: m.translation_language,
       source_language: m.source_language,
     }));
@@ -95,144 +81,117 @@ function App() {
     setDisplayMessages(chatMsgs.map((cm) => ({ ...cm, kind: "chat" as const })));
   }, []);
 
-  // Handle incoming WebSocket messages
-  const handleWS = useCallback(
-    (msg: WSMessage) => {
-      switch (msg.type) {
-        case "diffusion_start": {
-          const dm: DiffusingMessage = {
-            msg_id: msg.msg_id,
-            user: msg.user,
-            original: msg.original,
-            currentContent: msg.original,
-            step: 0,
-            timestamp: msg.timestamp,
-            tone_name: msg.tone_name ?? "",
-          };
-          setDiffusing((prev) => {
-            const next = new Map(prev);
-            next.set(msg.msg_id, dm);
-            return next;
-          });
-          setPipeline("diffusing");
-          break;
-        }
-
-        case "diffusion_step": {
-          setDiffusing((prev) => {
-            const existing = prev.get(msg.msg_id);
-            if (!existing) return prev;
-            const next = new Map(prev);
-            next.set(msg.msg_id, {
-              ...existing,
-              currentContent: msg.content,
-              step: msg.step,
-            });
-            return next;
-          });
-          break;
-        }
-
-        case "chat": {
-          const chatMsg: ChatMessage = {
-            user: msg.user,
-            message: msg.message,
-            original: msg.original,
-            timestamp: msg.timestamp,
-            tone_name: msg.tone_name ?? "",
-            msg_id: msg.msg_id,
-            diffused: msg.diffused,
-            rewrite_status: msg.rewrite_status,
-            token_estimate: msg.token_estimate,
-            tone_applied: msg.tone_applied,
-            translation_language: msg.translation_language,
-            source_language: msg.source_language,
-          };
-          setMessages((prev) => [...prev, chatMsg]);
-
-          // Also add to display messages
-          const displayMsg: DisplayMessage = { ...chatMsg, kind: "chat" };
-          setDisplayMessages((prev) => [...prev, displayMsg]);
-
-          // Remove from in-flight diffusion if it was being tracked
-          if (msg.msg_id) {
-            setDiffusing((prev) => {
-              if (!prev.has(msg.msg_id!)) return prev;
-              const next = new Map(prev);
-              next.delete(msg.msg_id!);
-              return next;
-            });
-          }
-          setPipeline(null);
-          break;
-        }
-
-        case "tone_change": {
-          setTone({
-            tone_name: msg.tone_name ?? "",
-            description: msg.description ?? "",
-            strength: msg.strength ?? 100,
-          });
-          break;
-        }
-
-        case "context_reset": {
-          // Admin cleared all chat history
-          setMessages([]);
-          setDisplayMessages([]);
-          addSystemMessage("Chat history cleared by admin");
-          break;
-        }
-
-        case "user_joined": {
-          addSystemMessage(`${msg.username} joined the chat`);
-          setLiveStats((prev) => ({ ...prev, active_users: msg.user_count }));
-          break;
-        }
-
-        case "user_left": {
-          addSystemMessage(`${msg.username} left the chat`);
-          setLiveStats((prev) => ({ ...prev, active_users: msg.user_count }));
-          break;
-        }
-
-        case "stats_update": {
-          setLiveStats({
-            total_messages: msg.total_messages,
-            total_tokens: msg.total_tokens,
-            active_users: msg.active_users,
-          });
-          break;
-        }
-
-        case "pong":
-          break;
+  const handleWS = useCallback((msg: WSMessage) => {
+    switch (msg.type) {
+      case "diffusion_start": {
+        const dm: DiffusingMessage = {
+          msg_id: msg.msg_id,
+          user: msg.user,
+          original: msg.original,
+          currentContent: msg.original,
+          step: 0,
+          timestamp: msg.timestamp,
+          tone_name: "",
+        };
+        setDiffusing((prev) => {
+          const next = new Map(prev);
+          next.set(msg.msg_id, dm);
+          return next;
+        });
+        setPipeline("diffusing");
+        break;
       }
-    },
-    [addSystemMessage]
-  );
+
+      case "diffusion_step": {
+        setDiffusing((prev) => {
+          const existing = prev.get(msg.msg_id);
+          if (!existing) return prev;
+          const next = new Map(prev);
+          next.set(msg.msg_id, {
+            ...existing,
+            currentContent: msg.content,
+            step: msg.step,
+          });
+          return next;
+        });
+        break;
+      }
+
+      case "chat": {
+        const chatMsg: ChatMessage = {
+          user: msg.user,
+          message: msg.message,
+          original: msg.original,
+          timestamp: msg.timestamp,
+          tone_name: "",
+          msg_id: msg.msg_id,
+          diffused: msg.diffused,
+          rewrite_status: msg.rewrite_status,
+          token_estimate: msg.token_estimate,
+          tone_applied: false,
+          translation_language: msg.translation_language,
+          source_language: msg.source_language,
+        };
+        setMessages((prev) => [...prev, chatMsg]);
+        setDisplayMessages((prev) => [...prev, { ...chatMsg, kind: "chat" }]);
+
+        if (msg.msg_id) {
+          setDiffusing((prev) => {
+            if (!prev.has(msg.msg_id!)) return prev;
+            const next = new Map(prev);
+            next.delete(msg.msg_id!);
+            return next;
+          });
+        }
+        setPipeline(null);
+        break;
+      }
+
+      case "context_reset":
+        setMessages([]);
+        setDisplayMessages([]);
+        addSystemMessage("Chat history cleared by admin");
+        break;
+
+      case "user_joined":
+        addSystemMessage(`${msg.username} joined the chat`);
+        setLiveStats((prev) => ({ ...prev, active_users: msg.user_count }));
+        break;
+
+      case "user_left":
+        addSystemMessage(`${msg.username} left the chat`);
+        setLiveStats((prev) => ({ ...prev, active_users: msg.user_count }));
+        break;
+
+      case "stats_update":
+        setLiveStats({
+          total_messages: msg.total_messages,
+          total_tokens: msg.total_tokens,
+          active_users: msg.active_users,
+        });
+        break;
+
+      case "pong":
+        break;
+    }
+  }, [addSystemMessage]);
 
   const websocketKey = [
     session?.user_id ?? "guest",
     preferences?.translation_enabled ? preferences.perceiving_language : "no-translation",
     preferences?.speaking_language ?? "speak-default",
-    preferences?.tone_enabled === false ? "tone-off" : "tone-on",
-    preferences?.tone_prompt_preset_id ?? "none",
-    preferences?.tone_prompt ?? "",
   ].join("::");
 
   const { connected } = useWebSocket(handleWS, websocketKey);
 
   useEffect(() => {
     if (!enteredChat) return;
-    getMessages().then(applyHistory).catch(() => { /* ignore */ });
+    getMessages().then(applyHistory).catch(() => {});
   }, [enteredChat, websocketKey, applyHistory]);
 
-  // Load initial state
   useEffect(() => {
     getStatus()
       .then((s) => {
-        setTone(s.tone);
         setModel(s.model);
         setLiveStats((prev) => ({
           ...prev,
@@ -242,29 +201,25 @@ function App() {
       })
       .catch(console.error);
 
-    getMessages()
-      .then(applyHistory)
-      .catch(console.error);
+    getMessages().then(applyHistory).catch(console.error);
   }, [applyHistory]);
 
-  // Periodically refresh personal stats when in chat
   useEffect(() => {
     if (!enteredChat) return;
     const fetchStats = () => {
-      getMyStats().then(setMyStats).catch(() => { /* ignore if endpoint not available */ });
+      getMyStats().then(setMyStats).catch(() => {});
       getPreferences()
         .then((res) => {
           setPreferences(res.preferences);
           setPersonalizationAccess(res.access);
         })
-        .catch(() => { /* ignore */ });
+        .catch(() => {});
     };
     fetchStats();
     const interval = setInterval(fetchStats, 15000);
     return () => clearInterval(interval);
   }, [enteredChat]);
 
-  // Handle join — calls backend auth
   const handleJoin = async () => {
     const trimmed = username.trim();
     if (!trimmed) return;
@@ -281,9 +236,8 @@ function App() {
           setPersonalizationAccess(res.access);
           applyHistory(msgs);
         })
-        .catch(() => { /* ignore */ });
+        .catch(() => {});
     } catch (err) {
-      // Fallback: if auth endpoint doesn't exist yet, join client-side only
       if (err instanceof Error && err.message.includes("404")) {
         setEnteredChat(true);
       } else {
@@ -291,58 +245,6 @@ function App() {
       }
     }
   };
-
-  // Username entry screen
-  if (!enteredChat) {
-    return (
-      <div className="min-h-screen flex items-center justify-center">
-        <div className="w-full max-w-sm px-6">
-          <h1 className="text-3xl font-bold text-white mb-2 text-center">
-            Tchaikovskussy
-          </h1>
-          <p className="text-sm text-gray-500 mb-8 text-center">
-            Communication-first chat with built-in language bridging
-          </p>
-
-          <div className="space-y-4">
-            <input
-              type="text"
-              value={username}
-              onChange={(e) => setUsername(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" && username.trim()) {
-                  handleJoin();
-                }
-              }}
-              placeholder="Enter your name"
-              autoFocus
-              className="w-full bg-gray-800 text-white rounded-lg px-4 py-3 text-sm 
-                         placeholder-gray-500 border border-gray-700 
-                         focus:outline-none focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500"
-            />
-            <button
-              onClick={handleJoin}
-              disabled={!username.trim()}
-              className="w-full px-4 py-3 bg-indigo-600 text-white text-sm font-medium rounded-lg
-                         hover:bg-indigo-500 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
-            >
-              Join Chat
-            </button>
-            {joinError && (
-              <p className="text-xs text-red-400 text-center">{joinError}</p>
-            )}
-          </div>
-
-          <div className="mt-6 flex items-center justify-center gap-2 text-xs text-gray-600">
-            <span
-              className={`w-2 h-2 rounded-full ${connected ? "bg-green-500" : "bg-red-500"}`}
-            />
-            {connected ? "Connected" : "Connecting..."}
-          </div>
-        </div>
-      </div>
-    );
-  }
 
   const handleAdminLogin = async () => {
     setAdminPassError(false);
@@ -353,20 +255,9 @@ function App() {
       setAdminAuthed(true);
       setShowAdmin(true);
       setAdminPassInput("");
-      getPersonalizationAccess().then(setPersonalizationAccess).catch(() => { /* ignore */ });
+      getPersonalizationAccess().then(setPersonalizationAccess).catch(() => {});
     } catch (err) {
-      // Fallback: if auth endpoint doesn't exist, try client-side check
-      if (err instanceof Error && err.message.includes("404")) {
-        if (adminPassInput === "h4x0r") {
-          setAdminAuthed(true);
-          setShowAdmin(true);
-          setAdminPassInput("");
-        } else {
-          setAdminPassError(true);
-        }
-      } else {
-        setAdminPassError(true);
-      }
+      setAdminPassError(true);
     }
   };
 
@@ -374,7 +265,7 @@ function App() {
     if (adminAuthed) {
       setShowAdmin(!showAdmin);
     } else {
-      setShowAdmin(!showAdmin); // Show the password prompt
+      setShowAdmin(!showAdmin);
     }
   };
 
@@ -384,9 +275,6 @@ function App() {
       speaking_language: string;
       perceiving_language: string;
       target_language: string;
-      tone_enabled: boolean;
-      tone_prompt_preset_id: string;
-      tone_prompt: string;
     }>
   ) => {
     setPreferencesSaving(true);
@@ -403,17 +291,50 @@ function App() {
     }
   };
 
-  // Main chat layout
+  if (!enteredChat) {
+    return (
+      <div className="min-h-screen flex items-center justify-center">
+        <div className="w-full max-w-sm px-6">
+          <h1 className="text-3xl font-bold text-white mb-2 text-center">Tchaikovskussy</h1>
+          <p className="text-sm text-gray-500 mb-8 text-center">
+            Communication-first chat with built-in language bridging
+          </p>
+          <div className="space-y-4">
+            <input
+              type="text"
+              value={username}
+              onChange={(e) => setUsername(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && username.trim()) handleJoin();
+              }}
+              placeholder="Enter your name"
+              autoFocus
+              className="w-full bg-gray-800 text-white rounded-lg px-4 py-3 text-sm placeholder-gray-500 border border-gray-700 focus:outline-none focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500"
+            />
+            <button
+              onClick={handleJoin}
+              disabled={!username.trim()}
+              className="w-full px-4 py-3 bg-indigo-600 text-white text-sm font-medium rounded-lg hover:bg-indigo-500 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+            >
+              Join Chat
+            </button>
+            {joinError && <p className="text-xs text-red-400 text-center">{joinError}</p>}
+          </div>
+          <div className="mt-6 flex items-center justify-center gap-2 text-xs text-gray-600">
+            <span className={`w-2 h-2 rounded-full ${connected ? "bg-green-500" : "bg-red-500"}`} />
+            {connected ? "Connected" : "Connecting..."}
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="h-screen flex flex-col">
-      {/* Top bar */}
       <header className="flex items-center justify-between px-4 py-2 border-b border-gray-800 bg-gray-900">
         <div className="flex items-center gap-3">
           <h1 className="text-sm font-bold text-white">Tchaikovskussy</h1>
-          <span
-            className={`w-2 h-2 rounded-full ${connected ? "bg-green-500" : "bg-red-500"}`}
-          />
-          {/* Live stats bar */}
+          <span className={`w-2 h-2 rounded-full ${connected ? "bg-green-500" : "bg-red-500"}`} />
           <div className="hidden sm:flex items-center gap-2 text-xs text-gray-500">
             <span className="font-mono">{liveStats.total_messages}</span>
             <span className="text-gray-700">msgs</span>
@@ -425,8 +346,8 @@ function App() {
             <span className="text-gray-700">online</span>
           </div>
         </div>
+
         <div className="flex items-center gap-2">
-          {/* User info with role badge */}
           <div className="flex items-center gap-1.5">
             <span className="text-xs text-gray-500">{username}</span>
             {session?.role === "admin" && (
@@ -440,6 +361,7 @@ function App() {
               </span>
             )}
           </div>
+
           <button
             onClick={() => {
               setShowHelp(!showHelp);
@@ -456,12 +378,11 @@ function App() {
           >
             Help
           </button>
+
           <button
             onClick={() => {
               setShowSettings(!showSettings);
-              if (!showSettings) {
-                setShowHelp(false);
-              }
+              if (!showSettings) setShowHelp(false);
             }}
             className={`px-3 py-1 text-xs rounded-md border transition-colors ${
               showSettings && !showAdmin && !showHelp
@@ -471,6 +392,7 @@ function App() {
           >
             Settings
           </button>
+
           <button
             onClick={() => {
               setShowHelp(false);
@@ -487,17 +409,12 @@ function App() {
         </div>
       </header>
 
-      {/* Body */}
       <div className="flex-1 flex overflow-hidden">
-        {/* Chat panel */}
-        <div
-          className={`flex-1 flex flex-col ${(showAdmin || showSettings) ? "border-r border-gray-800" : ""}`}
-        >
+        <div className={`flex-1 flex flex-col ${(showAdmin || showSettings || showHelp) ? "border-r border-gray-800" : ""}`}>
           <Chat
             messages={messages}
             displayMessages={displayMessages}
             diffusing={diffusing}
-            tone={tone}
             username={username}
             showOriginals={showOriginals}
             pipeline={pipeline}
@@ -506,13 +423,10 @@ function App() {
           />
         </div>
 
-        {/* Admin sidebar — password gated */}
         {showAdmin && !adminAuthed && (
           <div className="w-80 flex-shrink-0 bg-gray-900/30 flex items-center justify-center">
             <div className="px-6 w-full">
-              <h3 className="text-sm font-semibold text-gray-300 mb-4 text-center uppercase tracking-wide">
-                Admin Access
-              </h3>
+              <h3 className="text-sm font-semibold text-gray-300 mb-4 text-center uppercase tracking-wide">Admin Access</h3>
               <input
                 type="password"
                 value={adminPassInput}
@@ -525,13 +439,9 @@ function App() {
                 }}
                 placeholder="Password"
                 autoFocus
-                className={`w-full bg-gray-800 text-white text-sm rounded-md px-3 py-2 border 
-                  ${adminPassError ? "border-red-500" : "border-gray-700"} 
-                  focus:outline-none focus:border-indigo-500 transition-colors`}
+                className={`w-full bg-gray-800 text-white text-sm rounded-md px-3 py-2 border ${adminPassError ? "border-red-500" : "border-gray-700"} focus:outline-none focus:border-indigo-500 transition-colors`}
               />
-              {adminPassError && (
-                <p className="text-xs text-red-400 mt-1">Wrong password</p>
-              )}
+              {adminPassError && <p className="text-xs text-red-400 mt-1">Wrong password</p>}
               <button
                 onClick={handleAdminLogin}
                 className="w-full mt-3 px-4 py-2 bg-indigo-600 text-white text-sm font-medium rounded-lg hover:bg-indigo-500 transition-colors"
@@ -548,13 +458,10 @@ function App() {
           </div>
         )}
 
-        {/* Admin sidebar — authenticated */}
         {showAdmin && adminAuthed && (
           <div className="w-80 flex-shrink-0 bg-gray-900/30">
             <AdminPanel
-              tone={tone}
               model={model}
-              onToneUpdate={setTone}
               onModelUpdate={setModel}
               showOriginals={showOriginals}
               onToggleOriginals={() => setShowOriginals(!showOriginals)}
@@ -571,9 +478,7 @@ function App() {
             </div>
             <div className="px-4 py-4 space-y-5 text-sm text-gray-300">
               <section>
-                <h3 className="text-sm font-semibold text-emerald-300 mb-2 uppercase tracking-wide">
-                  Quick Start
-                </h3>
+                <h3 className="text-sm font-semibold text-emerald-300 mb-2 uppercase tracking-wide">Quick Start</h3>
                 <div className="space-y-2 text-gray-400">
                   <p>1. Pick the language you naturally write in under <span className="text-gray-200">I speak</span>.</p>
                   <p>2. Pick the language you want to read under <span className="text-gray-200">I hear</span>.</p>
@@ -583,9 +488,7 @@ function App() {
               </section>
 
               <section>
-                <h3 className="text-sm font-semibold text-emerald-300 mb-2 uppercase tracking-wide">
-                  What The Labels Mean
-                </h3>
+                <h3 className="text-sm font-semibold text-emerald-300 mb-2 uppercase tracking-wide">What The Labels Mean</h3>
                 <div className="space-y-2 text-gray-400">
                   <p><span className="text-gray-200">heard as X</span> means this is the version generated for your reading language.</p>
                   <p><span className="text-gray-200">spoken in X</span> means the sender marked that as their speaking language.</p>
@@ -594,20 +497,17 @@ function App() {
               </section>
 
               <section>
-                <h3 className="text-sm font-semibold text-emerald-300 mb-2 uppercase tracking-wide">
-                  Tips
-                </h3>
+                <h3 className="text-sm font-semibold text-emerald-300 mb-2 uppercase tracking-wide">Tips</h3>
                 <div className="space-y-2 text-gray-400">
                   <p>Use the same language for both settings if you do not want translation.</p>
                   <p>If a language you need is missing, ask an admin to add it in BabelFish Access.</p>
-                  <p>Optional message polishing is a temporary legacy feature and not required for multilingual chat.</p>
+                  <p>Admins can still choose the provider and model without enabling any tone modification.</p>
                 </div>
               </section>
             </div>
           </div>
         )}
 
-        {/* User settings sidebar — always available, no password */}
         {showSettings && !showAdmin && !showHelp && (
           <div className="w-72 flex-shrink-0 bg-gray-900/30">
             <div className="px-4 py-3 border-b border-gray-800 bg-gray-900/50">
@@ -615,9 +515,7 @@ function App() {
             </div>
             <div className="px-4 py-4 space-y-4">
               <section>
-                <h3 className="text-sm font-semibold text-gray-300 mb-3 uppercase tracking-wide">
-                  Personalization
-                </h3>
+                <h3 className="text-sm font-semibold text-gray-300 mb-3 uppercase tracking-wide">Personalization</h3>
                 <div className="space-y-3">
                   <label className="flex items-center gap-2 cursor-pointer">
                     <input
@@ -626,9 +524,7 @@ function App() {
                       onChange={() => setShowOriginals(!showOriginals)}
                       className="accent-indigo-500"
                     />
-                    <span className="text-sm text-gray-400">
-                      Show original messages
-                    </span>
+                    <span className="text-sm text-gray-400">Show original messages</span>
                   </label>
 
                   <label className="flex items-center gap-2 cursor-pointer">
@@ -641,16 +537,12 @@ function App() {
                       disabled={preferencesSaving || !preferences}
                       className="accent-emerald-500"
                     />
-                    <span className="text-sm text-gray-400">
-                      Enable BabelFish translation
-                    </span>
+                    <span className="text-sm text-gray-400">Enable BabelFish translation</span>
                   </label>
 
                   {preferences && personalizationAccess && (
                     <div>
-                      <label className="block text-xs font-medium text-gray-500 mb-1">
-                        I speak
-                      </label>
+                      <label className="block text-xs font-medium text-gray-500 mb-1">I speak</label>
                       <select
                         value={preferences.speaking_language}
                         onChange={(e) => {
@@ -660,9 +552,7 @@ function App() {
                         className="w-full bg-gray-800 text-white text-sm rounded-md px-3 py-2 border border-gray-700 focus:outline-none focus:border-emerald-500 transition-colors"
                       >
                         {personalizationAccess.available_languages.map((language) => (
-                          <option key={language} value={language}>
-                            {language}
-                          </option>
+                          <option key={language} value={language}>{language}</option>
                         ))}
                       </select>
                     </div>
@@ -670,9 +560,7 @@ function App() {
 
                   {preferences && personalizationAccess && (
                     <div>
-                      <label className="block text-xs font-medium text-gray-500 mb-1">
-                        I hear
-                      </label>
+                      <label className="block text-xs font-medium text-gray-500 mb-1">I hear</label>
                       <select
                         value={preferences.perceiving_language}
                         onChange={(e) => {
@@ -682,74 +570,26 @@ function App() {
                         className="w-full bg-gray-800 text-white text-sm rounded-md px-3 py-2 border border-gray-700 focus:outline-none focus:border-emerald-500 transition-colors"
                       >
                         {personalizationAccess.available_languages.map((language) => (
-                          <option key={language} value={language}>
-                            {language}
-                          </option>
+                          <option key={language} value={language}>{language}</option>
                         ))}
                       </select>
-                      <p className="text-xs text-gray-600 mt-1">
-                        BabelFish mode translates every message into this language for you.
-                      </p>
+                      <p className="text-xs text-gray-600 mt-1">BabelFish translates every message into this language for you.</p>
                     </div>
                   )}
 
-                  <label className="flex items-center gap-2 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={preferences?.tone_enabled ?? true}
-                      onChange={(e) => {
-                        void savePreferences({ tone_enabled: e.target.checked });
-                      }}
-                      disabled={preferencesSaving || !preferences}
-                      className="accent-indigo-500"
-                    />
-                    <span className="text-sm text-gray-400">
-                      Optional message polishing
-                    </span>
-                  </label>
-
-                  {preferencesError && (
-                    <p className="text-xs text-red-400">{preferencesError}</p>
-                  )}
+                  {preferencesError && <p className="text-xs text-red-400">{preferencesError}</p>}
                 </div>
               </section>
 
-              {/* Personal stats */}
               {myStats && (
                 <section>
-                  <h3 className="text-sm font-semibold text-gray-300 mb-2 uppercase tracking-wide">
-                    Your Stats
-                  </h3>
+                  <h3 className="text-sm font-semibold text-gray-300 mb-2 uppercase tracking-wide">Your Stats</h3>
                   <div className="text-xs text-gray-500 space-y-1">
-                    <div>
-                      Messages: <span className="font-mono text-gray-400">{myStats.total_messages}</span>
-                    </div>
-                    <div>
-                      Tokens used: <span className="font-mono text-gray-400">{myStats.total_tokens_used.toLocaleString()}</span>
-                    </div>
-                    <div>
-                      Role: <span className={myStats.role === "admin" ? "text-purple-400" : "text-gray-400"}>{myStats.role}</span>
-                    </div>
-                    <div>
-                      Speak/Hear: <span className="text-gray-400">{myStats.preferences.speaking_language} {"->"} {myStats.preferences.translation_enabled ? myStats.preferences.perceiving_language : "off"}</span>
-                    </div>
-                    <div>
-                      Tone: <span className="text-gray-400">{myStats.preferences.tone_enabled ? "on" : "off"}</span>
-                    </div>
-                  </div>
-                </section>
-              )}
-
-              {tone && (
-                <section>
-                  <h3 className="text-sm font-semibold text-gray-300 mb-2 uppercase tracking-wide">
-                    Room Info
-                  </h3>
-                  <div className="text-xs text-gray-500 space-y-1">
-                    <div>
-                      Tone: <span className="text-indigo-400">{tone.tone_name}</span> at {tone.strength}%
-                    </div>
-                    <div className="text-gray-600">Legacy style layer still available on this branch while the fork is being split out.</div>
+                    <div>Messages: <span className="font-mono text-gray-400">{myStats.total_messages}</span></div>
+                    <div>Tokens used: <span className="font-mono text-gray-400">{myStats.total_tokens_used.toLocaleString()}</span></div>
+                    <div>Role: <span className={myStats.role === "admin" ? "text-purple-400" : "text-gray-400"}>{myStats.role}</span></div>
+                    <div>Speak/Hear: <span className="text-gray-400">{myStats.preferences.speaking_language} {"->"} {myStats.preferences.translation_enabled ? myStats.preferences.perceiving_language : "off"}</span></div>
+                    <div>Translation: <span className="text-gray-400">{myStats.preferences.translation_enabled ? "on" : "off"}</span></div>
                   </div>
                 </section>
               )}
@@ -759,9 +599,6 @@ function App() {
                   <div className="text-xs text-gray-600 space-y-1">
                     <div>Model: {model.model}</div>
                     <div>Provider: {model.provider}</div>
-                    {model.diffusion && model.diffusion_available && (
-                      <div className="text-purple-400">Diffusion streaming active</div>
-                    )}
                   </div>
                 </section>
               )}
@@ -773,4 +610,4 @@ function App() {
   );
 }
 
-export default App;
+export default App
