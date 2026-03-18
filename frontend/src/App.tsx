@@ -38,6 +38,7 @@ function App() {
   const [adminPassInput, setAdminPassInput] = useState("");
   const [adminPassError, setAdminPassError] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
+  const [showHelp, setShowHelp] = useState(false);
   const [joinError, setJoinError] = useState("");
 
   // Session from backend auth
@@ -440,9 +441,30 @@ function App() {
             )}
           </div>
           <button
-            onClick={() => setShowSettings(!showSettings)}
+            onClick={() => {
+              setShowHelp(!showHelp);
+              if (!showHelp) {
+                setShowSettings(false);
+                setShowAdmin(false);
+              }
+            }}
             className={`px-3 py-1 text-xs rounded-md border transition-colors ${
-              showSettings && !showAdmin
+              showHelp
+                ? "bg-emerald-600/20 border-emerald-500 text-emerald-300"
+                : "bg-gray-800 border-gray-700 text-gray-400 hover:border-gray-600"
+            }`}
+          >
+            Help
+          </button>
+          <button
+            onClick={() => {
+              setShowSettings(!showSettings);
+              if (!showSettings) {
+                setShowHelp(false);
+              }
+            }}
+            className={`px-3 py-1 text-xs rounded-md border transition-colors ${
+              showSettings && !showAdmin && !showHelp
                 ? "bg-gray-700/50 border-gray-600 text-gray-300"
                 : "bg-gray-800 border-gray-700 text-gray-400 hover:border-gray-600"
             }`}
@@ -450,9 +472,12 @@ function App() {
             Settings
           </button>
           <button
-            onClick={toggleAdmin}
+            onClick={() => {
+              setShowHelp(false);
+              toggleAdmin();
+            }}
             className={`px-3 py-1 text-xs rounded-md border transition-colors ${
-              showAdmin && adminAuthed
+              showAdmin && adminAuthed && !showHelp
                 ? "bg-indigo-600/20 border-indigo-500 text-indigo-300"
                 : "bg-gray-800 border-gray-700 text-gray-400 hover:border-gray-600"
             }`}
@@ -539,8 +564,51 @@ function App() {
           </div>
         )}
 
+        {showHelp && (
+          <div className="w-80 flex-shrink-0 bg-gray-900/30">
+            <div className="px-4 py-3 border-b border-gray-800 bg-gray-900/50">
+              <h2 className="text-lg font-semibold text-white">Help</h2>
+            </div>
+            <div className="px-4 py-4 space-y-5 text-sm text-gray-300">
+              <section>
+                <h3 className="text-sm font-semibold text-emerald-300 mb-2 uppercase tracking-wide">
+                  Quick Start
+                </h3>
+                <div className="space-y-2 text-gray-400">
+                  <p>1. Pick the language you naturally write in under <span className="text-gray-200">I speak</span>.</p>
+                  <p>2. Pick the language you want to read under <span className="text-gray-200">I hear</span>.</p>
+                  <p>3. Turn on BabelFish translation if you want the room translated for you.</p>
+                  <p>4. Type normally. Other users can read you in their own language.</p>
+                </div>
+              </section>
+
+              <section>
+                <h3 className="text-sm font-semibold text-emerald-300 mb-2 uppercase tracking-wide">
+                  What The Labels Mean
+                </h3>
+                <div className="space-y-2 text-gray-400">
+                  <p><span className="text-gray-200">heard as X</span> means this is the version generated for your reading language.</p>
+                  <p><span className="text-gray-200">spoken in X</span> means the sender marked that as their speaking language.</p>
+                  <p><span className="text-gray-200">Show original messages</span> lets you compare the translated version with the sender&apos;s source text.</p>
+                </div>
+              </section>
+
+              <section>
+                <h3 className="text-sm font-semibold text-emerald-300 mb-2 uppercase tracking-wide">
+                  Tips
+                </h3>
+                <div className="space-y-2 text-gray-400">
+                  <p>Use the same language for both settings if you do not want translation.</p>
+                  <p>If a language you need is missing, ask an admin to add it in BabelFish Access.</p>
+                  <p>Optional message polishing is a temporary legacy feature and not required for multilingual chat.</p>
+                </div>
+              </section>
+            </div>
+          </div>
+        )}
+
         {/* User settings sidebar — always available, no password */}
-        {showSettings && !showAdmin && (
+        {showSettings && !showAdmin && !showHelp && (
           <div className="w-72 flex-shrink-0 bg-gray-900/30">
             <div className="px-4 py-3 border-b border-gray-800 bg-gray-900/50">
               <h2 className="text-lg font-semibold text-white">Settings</h2>

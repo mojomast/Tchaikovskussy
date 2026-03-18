@@ -73,6 +73,14 @@ Frontend runs at `http://localhost:5173` and proxies API calls to the backend.
 5. Enable BabelFish translation
 6. Start chatting in your own language
 
+## Help In The App
+
+The UI includes a built-in `Help` panel that explains:
+- how `I speak` and `I hear` work
+- what `heard as` and `spoken in` mean on messages
+- when to turn BabelFish translation on
+- how to compare translated output with originals
+
 ### 4. Admin Setup
 
 1. Open **Admin**
