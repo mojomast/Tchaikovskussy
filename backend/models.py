@@ -21,6 +21,7 @@ class SendMessageRequest(BaseModel):
 
 
 class ChatMessage(BaseModel):
+    msg_id: Optional[str] = None
     user: str
     original: str
     rewritten: str

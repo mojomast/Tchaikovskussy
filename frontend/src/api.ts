@@ -139,7 +139,7 @@ export async function sendMessage(
 
 export async function getMessages(
   limit = 100
-): Promise<Array<{ user: string; original: string; rewritten: string; timestamp: number; tone_name: string; token_estimate?: number; tone_applied?: boolean; translation_language?: string | null; source_language?: string | null }>> {
+): Promise<Array<{ msg_id?: string; user: string; original: string; rewritten: string; timestamp: number; tone_name: string; token_estimate?: number; tone_applied?: boolean; translation_language?: string | null; source_language?: string | null }>> {
   return request(`/messages?limit=${limit}`);
 }
 

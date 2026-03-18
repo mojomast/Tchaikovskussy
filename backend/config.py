@@ -202,6 +202,20 @@ def _normalize_languages(languages: list[str]) -> list[str]:
     return normalized or DEFAULT_ALLOWED_LANGUAGES.copy()
 
 
+def _resolve_language_choice(language: str, available_languages: list[str]) -> Optional[str]:
+    """Return the configured language entry matching a user choice, case-insensitively."""
+    clean = language.strip()
+    if not clean:
+        return None
+
+    wanted = clean.casefold()
+    for option in available_languages:
+        if option.casefold() == wanted:
+            return option
+
+    return None
+
+
 def _normalize_tone_prompt_presets(presets: list[dict]) -> list[dict[str, str]]:
     """Normalize admin-managed tone prompt presets."""
     normalized: list[dict[str, str]] = []
@@ -307,6 +321,9 @@ class AppState:
             return self.personalization.tone_prompt_presets[0]["id"]
         return DEFAULT_TONE_PROMPT_PRESETS[0]["id"]
 
+    def resolve_language_choice(self, language: str) -> Optional[str]:
+        return _resolve_language_choice(language, self.personalization.available_languages)
+
     def get_tone_prompt_preset(self, preset_id: str) -> Optional[dict[str, str]]:
         wanted = preset_id.strip().casefold()
         for preset in self.personalization.tone_prompt_presets:
@@ -328,15 +345,17 @@ class AppState:
         speaking_language = str(prefs.get("speaking_language", "")).strip()
         perceiving_language = str(prefs.get("perceiving_language", "")).strip()
 
-        if speaking_language not in self.personalization.available_languages:
+        resolved_speaking_language = self.resolve_language_choice(speaking_language)
+        if resolved_speaking_language is None:
             prefs["speaking_language"] = self.default_speaking_language()
         else:
-            prefs["speaking_language"] = speaking_language
+            prefs["speaking_language"] = resolved_speaking_language
 
-        if perceiving_language not in self.personalization.available_languages:
+        resolved_perceiving_language = self.resolve_language_choice(perceiving_language)
+        if resolved_perceiving_language is None:
             prefs["perceiving_language"] = self.default_perceiving_language()
         else:
-            prefs["perceiving_language"] = perceiving_language
+            prefs["perceiving_language"] = resolved_perceiving_language
 
         prefs["target_language"] = prefs["perceiving_language"]
 

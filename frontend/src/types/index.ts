@@ -176,18 +176,21 @@ export interface WSPong {
 
 export interface WSContextReset {
   type: "context_reset";
+  timestamp?: number;
 }
 
 export interface WSUserJoined {
   type: "user_joined";
   username: string;
   user_count: number;
+  timestamp?: number;
 }
 
 export interface WSUserLeft {
   type: "user_left";
   username: string;
   user_count: number;
+  timestamp?: number;
 }
 
 export interface WSStatsUpdate {

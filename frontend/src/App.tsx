@@ -1,4 +1,4 @@
-import { useState, useCallback, useEffect } from "react";
+import { useState, useCallback, useEffect, useRef } from "react";
 import { Chat } from "./components/Chat";
 import { AdminPanel } from "./components/AdminPanel";
 import { useWebSocket } from "./hooks/useWebSocket";
@@ -24,6 +24,45 @@ import type {
   UserPreferences,
 } from "./types";
 
+function resolveLanguageOption(language: string | undefined, options: string[]): string | undefined {
+  if (!language) return undefined;
+  const wanted = language.trim().toLowerCase();
+  return options.find((option) => option.toLowerCase() === wanted);
+}
+
+function sameLanguage(a: string | undefined, b: string | undefined): boolean {
+  return (a ?? "").trim().toLowerCase() === (b ?? "").trim().toLowerCase();
+}
+
+function alignPreferencesToAccess(
+  prefs: UserPreferences,
+  access: PersonalizationAccess | null,
+): UserPreferences {
+  if (!access || access.available_languages.length === 0) {
+    return prefs;
+  }
+
+  return {
+    ...prefs,
+    speaking_language:
+      resolveLanguageOption(prefs.speaking_language, access.available_languages) ?? prefs.speaking_language,
+    perceiving_language:
+      resolveLanguageOption(prefs.perceiving_language, access.available_languages) ?? prefs.perceiving_language,
+    target_language:
+      resolveLanguageOption(prefs.target_language, access.available_languages) ?? prefs.target_language,
+  };
+}
+
+function preferencesEqual(a: UserPreferences | null, b: UserPreferences | null): boolean {
+  if (!a || !b) return a === b;
+  return (
+    a.translation_enabled === b.translation_enabled &&
+    sameLanguage(a.speaking_language, b.speaking_language) &&
+    sameLanguage(a.perceiving_language, b.perceiving_language) &&
+    sameLanguage(a.target_language, b.target_language)
+  );
+}
+
 function App() {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [displayMessages, setDisplayMessages] = useState<DisplayMessage[]>([]);
@@ -42,6 +81,7 @@ function App() {
   const [session, setSession] = useState<UserSession | null>(null);
   const [myStats, setMyStats] = useState<MyStatsResponse | null>(null);
   const [preferences, setPreferences] = useState<UserPreferences | null>(null);
+  const [preferencesDraft, setPreferencesDraft] = useState<UserPreferences | null>(null);
   const [personalizationAccess, setPersonalizationAccess] = useState<PersonalizationAccess | null>(null);
   const [preferencesSaving, setPreferencesSaving] = useState(false);
   const [preferencesError, setPreferencesError] = useState("");
@@ -54,19 +94,99 @@ function App() {
 
   const [diffusing, setDiffusing] = useState<Map<string, DiffusingMessage>>(new Map());
   const [pipeline, setPipeline] = useState<string | null>(null);
+  const recentSystemEventsRef = useRef<Set<string>>(new Set());
+  const historyRequestRef = useRef(0);
+  const preferencesRef = useRef<UserPreferences | null>(null);
+  const preferencesVersionRef = useRef(0);
+  const preferencesDraftDirtyRef = useRef(false);
 
-  const addSystemMessage = useCallback((text: string) => {
+  useEffect(() => {
+    preferencesRef.current = preferences;
+  }, [preferences]);
+
+  const setPreferencesDraftDirtyState = useCallback((dirty: boolean) => {
+    preferencesDraftDirtyRef.current = dirty;
+  }, []);
+
+  const setPreferencesDraftState = useCallback((nextDraft: UserPreferences | null, dirty: boolean) => {
+    setPreferencesDraft(nextDraft);
+    setPreferencesDraftDirtyState(dirty);
+  }, [setPreferencesDraftDirtyState]);
+
+  const chatIdentity = useCallback((msg: Pick<ChatMessage, "msg_id" | "user" | "timestamp" | "message" | "original">) => {
+    return msg.msg_id ?? `${msg.user}::${msg.timestamp}::${msg.original ?? msg.message}`;
+  }, []);
+
+  const mergeChatMessages = useCallback((incoming: ChatMessage[]) => {
+    setMessages((prev) => {
+      const merged = new Map<string, ChatMessage>();
+      for (const item of prev) {
+        merged.set(chatIdentity(item), item);
+      }
+      for (const item of incoming) {
+        merged.set(chatIdentity(item), item);
+      }
+      return Array.from(merged.values()).sort((a, b) => a.timestamp - b.timestamp);
+    });
+
+    setDisplayMessages((prev) => {
+      const systemItems = prev.filter((item) => item.kind === "system");
+      const chats = new Map<string, DisplayMessage>();
+
+      for (const item of prev) {
+        if (item.kind === "chat") {
+          chats.set(chatIdentity(item), item);
+        }
+      }
+
+      for (const item of incoming) {
+        chats.set(chatIdentity(item), { ...item, kind: "chat" });
+      }
+
+      return [
+        ...systemItems,
+        ...Array.from(chats.values()).sort((a, b) => a.timestamp - b.timestamp),
+      ].sort((a, b) => a.timestamp - b.timestamp);
+    });
+  }, [chatIdentity]);
+
+  const replaceChatMessages = useCallback((incoming: ChatMessage[]) => {
+    const deduped = Array.from(
+      incoming.reduce((acc, item) => acc.set(chatIdentity(item), item), new Map<string, ChatMessage>()).values(),
+    ).sort((a, b) => a.timestamp - b.timestamp);
+
+    setMessages(deduped);
+    setDisplayMessages((prev) => {
+      const systemItems = prev.filter((item) => item.kind === "system");
+      return [
+        ...systemItems,
+        ...deduped.map((item) => ({ ...item, kind: "chat" as const })),
+      ].sort((a, b) => a.timestamp - b.timestamp);
+    });
+  }, [chatIdentity]);
+
+  const addSystemMessage = useCallback((text: string, eventKey?: string, timestamp?: number) => {
+    if (eventKey) {
+      if (recentSystemEventsRef.current.has(eventKey)) return;
+      recentSystemEventsRef.current.add(eventKey);
+      if (recentSystemEventsRef.current.size > 50) {
+        const first = recentSystemEventsRef.current.values().next().value;
+        if (first) recentSystemEventsRef.current.delete(first);
+      }
+    }
+
     const sysMsg: DisplayMessage = {
       kind: "system",
       type: "system",
       text,
-      timestamp: Date.now() / 1000,
+      timestamp: timestamp ?? Date.now() / 1000,
     };
-    setDisplayMessages((prev) => [...prev, sysMsg]);
+    setDisplayMessages((prev) => [...prev, sysMsg].sort((a, b) => a.timestamp - b.timestamp));
   }, []);
 
-  const applyHistory = useCallback((msgs: Array<{ user: string; original: string; rewritten: string; timestamp: number; token_estimate?: number; translation_language?: string | null; source_language?: string | null }>) => {
+  const applyHistory = useCallback((msgs: Array<{ msg_id?: string; user: string; original: string; rewritten: string; timestamp: number; token_estimate?: number; translation_language?: string | null; source_language?: string | null }>) => {
     const chatMsgs: ChatMessage[] = msgs.map((m) => ({
+      msg_id: m.msg_id,
       user: m.user,
       message: m.rewritten,
       original: m.original,
@@ -77,9 +197,42 @@ function App() {
       translation_language: m.translation_language,
       source_language: m.source_language,
     }));
-    setMessages(chatMsgs);
-    setDisplayMessages(chatMsgs.map((cm) => ({ ...cm, kind: "chat" as const })));
-  }, []);
+    replaceChatMessages(chatMsgs);
+  }, [replaceChatMessages]);
+
+  const refreshHistory = useCallback((prefsOverride?: UserPreferences | null) => {
+    const requestId = ++historyRequestRef.current;
+    const effectivePreferences = prefsOverride ?? preferencesRef.current;
+    const limit = effectivePreferences?.translation_enabled ? 10 : 100;
+
+    return getMessages(limit)
+      .then((msgs) => {
+        if (requestId === historyRequestRef.current) {
+          applyHistory(msgs);
+        }
+      })
+      .catch((err) => {
+        if (requestId === historyRequestRef.current) {
+          console.error("History refresh failed:", err);
+        }
+      });
+  }, [applyHistory]);
+
+  const applyPreferencesSnapshot = useCallback((
+    nextPreferences: UserPreferences,
+    nextAccess?: PersonalizationAccess,
+    options?: { syncDraft?: boolean },
+  ) => {
+    const access = nextAccess ?? personalizationAccess;
+    const alignedPreferences = alignPreferencesToAccess(nextPreferences, access);
+    setPreferences(alignedPreferences);
+    if (options?.syncDraft || !preferencesDraftDirtyRef.current) {
+      setPreferencesDraftState(alignedPreferences, false);
+    }
+    if (nextAccess) {
+      setPersonalizationAccess(nextAccess);
+    }
+  }, [personalizationAccess, setPreferencesDraftState]);
 
   const handleWS = useCallback((msg: WSMessage) => {
     switch (msg.type) {
@@ -132,8 +285,7 @@ function App() {
           translation_language: msg.translation_language,
           source_language: msg.source_language,
         };
-        setMessages((prev) => [...prev, chatMsg]);
-        setDisplayMessages((prev) => [...prev, { ...chatMsg, kind: "chat" }]);
+        mergeChatMessages([chatMsg]);
 
         if (msg.msg_id) {
           setDiffusing((prev) => {
@@ -150,16 +302,17 @@ function App() {
       case "context_reset":
         setMessages([]);
         setDisplayMessages([]);
-        addSystemMessage("Chat history cleared by admin");
+        recentSystemEventsRef.current.clear();
+        addSystemMessage("Chat history cleared by admin", `reset:${msg.timestamp ?? "now"}`, msg.timestamp);
         break;
 
       case "user_joined":
-        addSystemMessage(`${msg.username} joined the chat`);
+        addSystemMessage(`${msg.username} joined the chat`, `joined:${msg.username}:${msg.timestamp ?? msg.user_count}`, msg.timestamp);
         setLiveStats((prev) => ({ ...prev, active_users: msg.user_count }));
         break;
 
       case "user_left":
-        addSystemMessage(`${msg.username} left the chat`);
+        addSystemMessage(`${msg.username} left the chat`, `left:${msg.username}:${msg.timestamp ?? msg.user_count}`, msg.timestamp);
         setLiveStats((prev) => ({ ...prev, active_users: msg.user_count }));
         break;
 
@@ -174,20 +327,16 @@ function App() {
       case "pong":
         break;
     }
-  }, [addSystemMessage]);
+  }, [addSystemMessage, mergeChatMessages]);
 
-  const websocketKey = [
-    session?.user_id ?? "guest",
-    preferences?.translation_enabled ? preferences.perceiving_language : "no-translation",
-    preferences?.speaking_language ?? "speak-default",
-  ].join("::");
+  const websocketKey = session?.user_id ?? "guest";
 
   const { connected } = useWebSocket(handleWS, websocketKey);
 
   useEffect(() => {
     if (!enteredChat) return;
-    getMessages().then(applyHistory).catch(() => {});
-  }, [enteredChat, websocketKey, applyHistory]);
+    void refreshHistory();
+  }, [enteredChat, refreshHistory]);
 
   useEffect(() => {
     getStatus()
@@ -201,40 +350,40 @@ function App() {
       })
       .catch(console.error);
 
-    getMessages().then(applyHistory).catch(console.error);
-  }, [applyHistory]);
+  }, []);
 
   useEffect(() => {
     if (!enteredChat) return;
     const fetchStats = () => {
       getMyStats().then(setMyStats).catch(() => {});
+      const requestVersion = preferencesVersionRef.current;
       getPreferences()
         .then((res) => {
-          setPreferences(res.preferences);
-          setPersonalizationAccess(res.access);
+          if (requestVersion !== preferencesVersionRef.current) return;
+          applyPreferencesSnapshot(res.preferences, res.access);
         })
         .catch(() => {});
     };
     fetchStats();
     const interval = setInterval(fetchStats, 15000);
     return () => clearInterval(interval);
-  }, [enteredChat]);
+  }, [applyPreferencesSnapshot, enteredChat]);
 
-  const handleJoin = async () => {
+  const handleJoin = useCallback(async () => {
     const trimmed = username.trim();
     if (!trimmed) return;
     setJoinError("");
     try {
       const userSession = await joinChat(trimmed);
       setSession(userSession);
-      setPreferences(userSession.preferences);
+      applyPreferencesSnapshot(userSession.preferences, undefined, { syncDraft: true });
       setAdminAuthed(userSession.role === "admin");
       setEnteredChat(true);
-      Promise.all([getPreferences(), getMessages()])
-        .then(([res, msgs]) => {
-          setPreferences(res.preferences);
-          setPersonalizationAccess(res.access);
-          applyHistory(msgs);
+      const requestVersion = preferencesVersionRef.current;
+      getPreferences()
+        .then((res) => {
+          if (requestVersion !== preferencesVersionRef.current) return;
+          applyPreferencesSnapshot(res.preferences, res.access, { syncDraft: true });
         })
         .catch(() => {});
     } catch (err) {
@@ -244,14 +393,14 @@ function App() {
         setJoinError(err instanceof Error ? err.message : "Failed to join");
       }
     }
-  };
+  }, [applyPreferencesSnapshot, username]);
 
-  const handleAdminLogin = async () => {
+  const handleAdminLogin = useCallback(async () => {
     setAdminPassError(false);
     try {
       const updatedSession = await adminLogin(adminPassInput);
       setSession(updatedSession);
-      setPreferences(updatedSession.preferences);
+      applyPreferencesSnapshot(updatedSession.preferences, undefined, { syncDraft: true });
       setAdminAuthed(true);
       setShowAdmin(true);
       setAdminPassInput("");
@@ -259,7 +408,7 @@ function App() {
     } catch (err) {
       setAdminPassError(true);
     }
-  };
+  }, [adminPassInput, applyPreferencesSnapshot]);
 
   const toggleAdmin = () => {
     if (adminAuthed) {
@@ -269,27 +418,57 @@ function App() {
     }
   };
 
-  const savePreferences = async (
-    updates: Partial<{
+  const savePreferences = useCallback(async () => {
+    if (!preferencesDraft || !preferences) return;
+
+    const mutationVersion = ++preferencesVersionRef.current;
+    const nextPreferences = preferencesDraft;
+    const updates: {
       translation_enabled: boolean;
-      speaking_language: string;
       perceiving_language: string;
       target_language: string;
-    }>
-  ) => {
+    } = {
+      translation_enabled: nextPreferences.translation_enabled,
+      perceiving_language: nextPreferences.perceiving_language,
+      target_language: nextPreferences.perceiving_language,
+    };
+
+    if (!hasPreferenceChanges) {
+      setPreferencesError("");
+      return;
+    }
+
     setPreferencesSaving(true);
     setPreferencesError("");
+
     try {
       const res = await updatePreferences(updates);
-      setPreferences(res.preferences);
-      setPersonalizationAccess(res.access);
-      applyHistory(await getMessages());
+      if (mutationVersion === preferencesVersionRef.current) {
+        const savedPreferences = alignPreferencesToAccess(res.preferences, res.access);
+        applyPreferencesSnapshot(savedPreferences, res.access, { syncDraft: true });
+        setPreferencesError("");
+      }
     } catch (err) {
+      if (mutationVersion === preferencesVersionRef.current) {
+        setPreferencesDraftDirtyState(true);
+      }
       setPreferencesError(err instanceof Error ? err.message : "Failed to save preferences");
     } finally {
       setPreferencesSaving(false);
     }
-  };
+  }, [applyPreferencesSnapshot, personalizationAccess, preferences, preferencesDraft, setPreferencesDraftDirtyState]);
+
+  const resetPreferencesDraft = useCallback(() => {
+    if (preferences) {
+      setPreferencesDraftState(alignPreferencesToAccess(preferences, personalizationAccess), false);
+    }
+    setPreferencesError("");
+  }, [personalizationAccess, preferences, setPreferencesDraftState]);
+
+  const hasPreferenceChanges = !preferencesEqual(
+    preferences ? alignPreferencesToAccess(preferences, personalizationAccess) : null,
+    preferencesDraft,
+  );
 
   if (!enteredChat) {
     return (
@@ -382,7 +561,10 @@ function App() {
           <button
             onClick={() => {
               setShowSettings(!showSettings);
-              if (!showSettings) setShowHelp(false);
+              if (!showSettings) {
+                setShowHelp(false);
+                resetPreferencesDraft();
+              }
             }}
             className={`px-3 py-1 text-xs rounded-md border transition-colors ${
               showSettings && !showAdmin && !showHelp
@@ -480,10 +662,10 @@ function App() {
               <section>
                 <h3 className="text-sm font-semibold text-emerald-300 mb-2 uppercase tracking-wide">Quick Start</h3>
                 <div className="space-y-2 text-gray-400">
-                  <p>1. Pick the language you naturally write in under <span className="text-gray-200">I speak</span>.</p>
-                  <p>2. Pick the language you want to read under <span className="text-gray-200">I hear</span>.</p>
-                  <p>3. Turn on BabelFish translation if you want the room translated for you.</p>
-                  <p>4. Type normally. Other users can read you in their own language.</p>
+                  <p>1. Pick the language you want to read under <span className="text-gray-200">I hear</span>.</p>
+                  <p>2. Turn on BabelFish translation if you want the room translated for you.</p>
+                  <p>3. Type normally. The app detects what language you wrote in.</p>
+                  <p>4. Other users can read you in their own language.</p>
                 </div>
               </section>
 
@@ -491,7 +673,7 @@ function App() {
                 <h3 className="text-sm font-semibold text-emerald-300 mb-2 uppercase tracking-wide">What The Labels Mean</h3>
                 <div className="space-y-2 text-gray-400">
                   <p><span className="text-gray-200">heard as X</span> means this is the version generated for your reading language.</p>
-                  <p><span className="text-gray-200">spoken in X</span> means the sender marked that as their speaking language.</p>
+                  <p><span className="text-gray-200">spoken in X</span> is inferred from the sender&apos;s message.</p>
                   <p><span className="text-gray-200">Show original messages</span> lets you compare the translated version with the sender&apos;s source text.</p>
                 </div>
               </section>
@@ -499,7 +681,7 @@ function App() {
               <section>
                 <h3 className="text-sm font-semibold text-emerald-300 mb-2 uppercase tracking-wide">Tips</h3>
                 <div className="space-y-2 text-gray-400">
-                  <p>Use the same language for both settings if you do not want translation.</p>
+                  <p>Turn BabelFish off if you want to read messages in their original form.</p>
                   <p>If a language you need is missing, ask an admin to add it in BabelFish Access.</p>
                   <p>Admins can still choose the provider and model without enabling any tone modification.</p>
                 </div>
@@ -528,43 +710,42 @@ function App() {
                   </label>
 
                   <label className="flex items-center gap-2 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={preferences?.translation_enabled ?? false}
+                      <input
+                        type="checkbox"
+                      checked={preferencesDraft?.translation_enabled ?? preferences?.translation_enabled ?? false}
                       onChange={(e) => {
-                        void savePreferences({ translation_enabled: e.target.checked });
+                        if (!preferencesDraft) return;
+                        setPreferencesDraftState({
+                          ...preferencesDraft,
+                          translation_enabled: e.target.checked,
+                        }, true);
                       }}
-                      disabled={preferencesSaving || !preferences}
-                      className="accent-emerald-500"
+                        disabled={preferencesSaving || !preferences}
+                        className="accent-emerald-500"
                     />
                     <span className="text-sm text-gray-400">Enable BabelFish translation</span>
                   </label>
 
-                  {preferences && personalizationAccess && (
-                    <div>
-                      <label className="block text-xs font-medium text-gray-500 mb-1">I speak</label>
-                      <select
-                        value={preferences.speaking_language}
-                        onChange={(e) => {
-                          void savePreferences({ speaking_language: e.target.value, translation_enabled: true });
-                        }}
-                        disabled={preferencesSaving || personalizationAccess.available_languages.length === 0}
-                        className="w-full bg-gray-800 text-white text-sm rounded-md px-3 py-2 border border-gray-700 focus:outline-none focus:border-emerald-500 transition-colors"
-                      >
-                        {personalizationAccess.available_languages.map((language) => (
-                          <option key={language} value={language}>{language}</option>
-                        ))}
-                      </select>
-                    </div>
-                  )}
-
-                  {preferences && personalizationAccess && (
+                  {preferencesDraft && personalizationAccess && (
                     <div>
                       <label className="block text-xs font-medium text-gray-500 mb-1">I hear</label>
                       <select
-                        value={preferences.perceiving_language}
+                        value={
+                          resolveLanguageOption(
+                            preferencesDraft.perceiving_language,
+                            personalizationAccess.available_languages,
+                          ) ?? personalizationAccess.available_languages[0]
+                        }
                         onChange={(e) => {
-                          void savePreferences({ perceiving_language: e.target.value, translation_enabled: true });
+                          if (!preferencesDraft) return;
+                          setPreferencesDraftState(
+                            {
+                              ...preferencesDraft,
+                              perceiving_language: e.target.value,
+                              target_language: e.target.value,
+                            },
+                            true,
+                          );
                         }}
                         disabled={preferencesSaving || personalizationAccess.available_languages.length === 0}
                         className="w-full bg-gray-800 text-white text-sm rounded-md px-3 py-2 border border-gray-700 focus:outline-none focus:border-emerald-500 transition-colors"
@@ -578,6 +759,25 @@ function App() {
                   )}
 
                   {preferencesError && <p className="text-xs text-red-400">{preferencesError}</p>}
+
+                  <div className="flex gap-2 pt-1">
+                    <button
+                      onClick={() => {
+                        void savePreferences();
+                      }}
+                      disabled={preferencesSaving || !hasPreferenceChanges}
+                      className="flex-1 px-3 py-2 bg-emerald-600 text-white text-sm font-medium rounded-md hover:bg-emerald-500 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+                    >
+                      {preferencesSaving ? "Saving..." : "Save Settings"}
+                    </button>
+                    <button
+                      onClick={resetPreferencesDraft}
+                      disabled={preferencesSaving || !hasPreferenceChanges}
+                      className="px-3 py-2 bg-gray-800 text-gray-300 text-sm rounded-md border border-gray-700 hover:border-gray-600 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+                    >
+                      Reset
+                    </button>
+                  </div>
                 </div>
               </section>
 
@@ -588,7 +788,7 @@ function App() {
                     <div>Messages: <span className="font-mono text-gray-400">{myStats.total_messages}</span></div>
                     <div>Tokens used: <span className="font-mono text-gray-400">{myStats.total_tokens_used.toLocaleString()}</span></div>
                     <div>Role: <span className={myStats.role === "admin" ? "text-purple-400" : "text-gray-400"}>{myStats.role}</span></div>
-                    <div>Speak/Hear: <span className="text-gray-400">{myStats.preferences.speaking_language} {"->"} {myStats.preferences.translation_enabled ? myStats.preferences.perceiving_language : "off"}</span></div>
+                    <div>Heard language: <span className="text-gray-400">{myStats.preferences.translation_enabled ? myStats.preferences.perceiving_language : "original"}</span></div>
                     <div>Translation: <span className="text-gray-400">{myStats.preferences.translation_enabled ? "on" : "off"}</span></div>
                   </div>
                 </section>

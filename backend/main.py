@@ -247,21 +247,21 @@ def _update_user_preferences(user: dict, req: UpdatePersonalizationRequest) -> N
         prefs["translation_enabled"] = req.translation_enabled
 
     if req.target_language is not None:
-        target_language = req.target_language.strip()
-        if target_language not in state.personalization.available_languages:
+        target_language = state.resolve_language_choice(req.target_language)
+        if target_language is None:
             raise HTTPException(status_code=400, detail="Selected language is not available.")
         prefs["perceiving_language"] = target_language
         prefs["target_language"] = target_language
 
     if req.speaking_language is not None:
-        speaking_language = req.speaking_language.strip()
-        if speaking_language not in state.personalization.available_languages:
+        speaking_language = state.resolve_language_choice(req.speaking_language)
+        if speaking_language is None:
             raise HTTPException(status_code=400, detail="Selected speaking language is not available.")
         prefs["speaking_language"] = speaking_language
 
     if req.perceiving_language is not None:
-        perceiving_language = req.perceiving_language.strip()
-        if perceiving_language not in state.personalization.available_languages:
+        perceiving_language = state.resolve_language_choice(req.perceiving_language)
+        if perceiving_language is None:
             raise HTTPException(status_code=400, detail="Selected listening language is not available.")
         prefs["perceiving_language"] = perceiving_language
         prefs["target_language"] = perceiving_language
@@ -530,6 +530,7 @@ async def _process_message(user: str, message: str, session_id: Optional[str] = 
     original_message, source_language = await _build_sender_message_record(user, message, session_id)
 
     msg = ChatMessage(
+        msg_id=msg_id,
         user=user,
         original=original_message,
         rewritten=rewritten,
@@ -728,6 +729,7 @@ async def get_messages(request: Request, limit: int = 100):
             total_tokens=base_msg.tokens_in + base_msg.tokens_out,
         )
         personalized.append({
+            "msg_id": base_msg.msg_id,
             "user": base_msg.user,
             "original": base_msg.original,
             "rewritten": payload["message"],

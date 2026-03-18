@@ -59,6 +59,7 @@ export function AdminPanel({
   const [users, setUsers] = useState<UserSession[]>([]);
   const [usersLoading, setUsersLoading] = useState(false);
   const [languageListInput, setLanguageListInput] = useState("");
+  const [languageListDirty, setLanguageListDirty] = useState(false);
   const [personalizationSaving, setPersonalizationSaving] = useState(false);
 
   const [modelSearchQuery, setModelSearchQuery] = useState("");
@@ -140,9 +141,10 @@ export function AdminPanel({
 
   useEffect(() => {
     if (personalizationAccess) {
+      if (languageListDirty) return;
       setLanguageListInput(personalizationAccess.available_languages.join(", "));
     }
-  }, [personalizationAccess]);
+  }, [languageListDirty, personalizationAccess]);
 
   const handleProviderPreset = (name: string) => {
     setProvider(name);
@@ -232,11 +234,20 @@ export function AdminPanel({
         available_languages: languages,
       });
       onPersonalizationAccessUpdate(updated);
+      setLanguageListInput(updated.available_languages.join(", "));
+      setLanguageListDirty(false);
     } catch (err) {
       console.error("Failed to save personalization access:", err);
     } finally {
       setPersonalizationSaving(false);
     }
+  };
+
+  const resetLanguageDraft = () => {
+    if (personalizationAccess) {
+      setLanguageListInput(personalizationAccess.available_languages.join(", "));
+    }
+    setLanguageListDirty(false);
   };
 
   const formatRelativeTime = (ts: number) => {
@@ -665,7 +676,10 @@ export function AdminPanel({
               <label className={labelClass}>Allowed Languages</label>
               <textarea
                 value={languageListInput}
-                onChange={(e) => setLanguageListInput(e.target.value)}
+                onChange={(e) => {
+                  setLanguageListInput(e.target.value);
+                  setLanguageListDirty(true);
+                }}
                 rows={3}
                 className={`${inputClass} resize-none`}
                 placeholder="English, Spanish, French"
@@ -675,13 +689,22 @@ export function AdminPanel({
               </p>
             </div>
 
-            <button
-              onClick={handleSavePersonalizationAccess}
-              disabled={personalizationSaving}
-              className={`${btnClass} bg-emerald-600 text-white hover:bg-emerald-500`}
-            >
-              {personalizationSaving ? "Saving..." : "Apply Access Rules"}
-            </button>
+            <div className="flex gap-2">
+              <button
+                onClick={handleSavePersonalizationAccess}
+                disabled={personalizationSaving || !languageListDirty}
+                className={`flex-1 ${btnClass} bg-emerald-600 text-white hover:bg-emerald-500`}
+              >
+                {personalizationSaving ? "Saving..." : "Apply Access Rules"}
+              </button>
+              <button
+                onClick={resetLanguageDraft}
+                disabled={personalizationSaving || !languageListDirty}
+                className="px-4 py-2 text-sm font-medium rounded-lg transition-colors disabled:opacity-40 bg-gray-800 text-gray-300 border border-gray-700 hover:border-gray-600"
+              >
+                Reset
+              </button>
+            </div>
           </div>
         </section>
 
