@@ -289,7 +289,7 @@ class AppState:
         self.websocket_clients: list = []
         self.websocket_sessions: dict[int, Optional[str]] = {}
         self.users: dict[str, dict] = {}
-        self.translation_cache: dict[tuple[str, str, str], dict] = {}
+        self.translation_cache: dict[tuple[str, str, str, str, str], dict] = {}
         self.context_settings: dict[str, int] = {
             "max_messages": 500,
             "max_tokens_per_user": 100000,
@@ -455,26 +455,37 @@ class AppState:
             if model is None:
                 preset = PROVIDER_PRESETS.get(provider, {})
                 self.model.model = preset.get("default_model", self.model.model)
+            self.translation_cache.clear()
         if model is not None:
             self.model.model = model
+            self.translation_cache.clear()
         if api_key is not None:
             self.model.api_key = api_key
+            self.translation_cache.clear()
         if base_url is not None:
             self.model.base_url = base_url
+            self.translation_cache.clear()
         if diffusion is not None:
             self.model.diffusion = diffusion
+            self.translation_cache.clear()
         if max_tokens is not None:
             self.model.max_tokens = max(1, min(50000, max_tokens))
+            self.translation_cache.clear()
         if temperature is not None:
             self.model.temperature = max(0.0, min(2.0, temperature))
+            self.translation_cache.clear()
         if top_p is not None:
             self.model.top_p = max(0.0, min(1.0, top_p))
+            self.translation_cache.clear()
         if frequency_penalty is not None:
             self.model.frequency_penalty = max(-2.0, min(2.0, frequency_penalty))
+            self.translation_cache.clear()
         if presence_penalty is not None:
             self.model.presence_penalty = max(-2.0, min(2.0, presence_penalty))
+            self.translation_cache.clear()
         if timeout is not None:
             self.model.timeout = max(1.0, min(120.0, timeout))
+            self.translation_cache.clear()
         self.save_state()
         return self.model
 

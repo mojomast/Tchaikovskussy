@@ -291,8 +291,11 @@ def _guess_language_name(text: str) -> str:
     return "Unknown"
 
 
-def _translation_cache_key(original: str, source_language: Optional[str], target_language: str) -> tuple[str, str, str]:
+def _translation_cache_key(original: str, source_language: Optional[str], target_language: str) -> tuple[str, str, str, str, str]:
+    model = state.model
     return (
+        model.provider.strip().casefold(),
+        model.model.strip(),
         original.strip(),
         (source_language or "").strip().casefold(),
         target_language.strip().casefold(),
