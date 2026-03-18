@@ -289,6 +289,7 @@ class AppState:
         self.websocket_clients: list = []
         self.websocket_sessions: dict[int, Optional[str]] = {}
         self.users: dict[str, dict] = {}
+        self.translation_cache: dict[tuple[str, str, str], dict] = {}
         self.context_settings: dict[str, int] = {
             "max_messages": 500,
             "max_tokens_per_user": 100000,
@@ -498,6 +499,14 @@ class AppState:
 
     def add_message(self, msg: dict) -> None:
         self.messages.append(msg)
+        original = str(msg.get("original", "")).strip()
+        source_language = str(msg.get("source_language", "")).strip()
+        if original and source_language:
+            self.translation_cache = {
+                key: value
+                for key, value in self.translation_cache.items()
+                if key[0] == original and key[1] == source_language
+            }
         max_msgs = self.context_settings["max_messages"]
         if len(self.messages) > max_msgs:
             overflow = len(self.messages) - max_msgs

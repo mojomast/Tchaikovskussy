@@ -1,19 +1,19 @@
 # Tchaikovskussy
 
-Tchaikovskussy is a communication-first multilingual chat app. Each person chooses the language they want to write in and the language they want to read in, and the system acts like a BabelFish middle layer so people across languages can talk naturally.
+Tchaikovskussy is a communication-first multilingual chat app. Each person chooses the language they want to hear, the system infers the language they wrote in, and BabelFish-style translation lets one room work across multiple languages.
 
-This branch is now focused on multilingual communication. Tone modification is no longer part of the product experience. Admin controls remain for provider/model management, language access, user management, and context controls.
+This branch is focused on multilingual communication. Tone modification is no longer part of the user product flow. Admin controls remain for provider/model management, language access, user management, and context controls.
 
 ## Core Idea
 
 ```text
-User types in their speaking language
+User types naturally
         |
         v
-Backend stores the sender's chosen language context
+Backend infers the sender's source language
         |
         v
-Each recipient gets the message translated into their preferred hearing language
+Each recipient gets the message translated into their preferred heard language
         |
         v
 People using different languages can converse in one room
@@ -22,12 +22,13 @@ People using different languages can converse in one room
 ## Product Direction
 
 - communication-first multilingual chat
-- separate user preferences for `speaking_language` and `perceiving_language`
+- user-facing heard-language preference with inferred source language
 - admin-managed allowed languages
 - unilateral translation for each recipient
+- translation result reuse for recipients sharing the same target language
 - admin-controlled model/provider selection remains available
 
-Planned repo destination for the new product:
+Canonical repo for the new product:
 - `mojomast/Tchaikovskussy`
 
 ## Quick Start
@@ -67,16 +68,15 @@ Frontend runs at `http://localhost:5173` and proxies API calls to the backend.
 1. Open `http://localhost:5173`
 2. Join with a username
 3. Open **Settings**
-4. Choose:
-   - `I speak`
-   - `I hear`
+4. Choose `I hear`
 5. Enable BabelFish translation
+6. Press `Save Settings`
 6. Start chatting in your own language
 
 ## Help In The App
 
 The UI includes a built-in `Help` panel that explains:
-- how `I speak` and `I hear` work
+- how `I hear` works
 - what `heard as` and `spoken in` mean on messages
 - when to turn BabelFish translation on
 - how to compare translated output with originals
@@ -93,13 +93,16 @@ The UI includes a built-in `Help` panel that explains:
 
 Each user has these key settings:
 
-- `speaking_language` — the language they intend to write in
 - `perceiving_language` — the language they want to read in
 - `translation_enabled` — whether incoming chat should be mediated into their hearing language
+
+Internally, the backend still tracks `speaking_language` for compatibility, but the user-facing UI now relies on inferred source language instead of asking users to manage both sides manually.
 
 This creates a unilateral translation model:
 - one sender writes once
 - each recipient receives a version translated for them
+
+If multiple recipients share the same target language, the backend reuses one translation result for that message/language pair instead of making duplicate model requests.
 
 ## Admin Controls
 
@@ -135,8 +138,8 @@ Example update payload:
 ```json
 {
   "translation_enabled": true,
-  "speaking_language": "English",
-  "perceiving_language": "Spanish"
+  "perceiving_language": "Spanish",
+  "target_language": "Spanish"
 }
 ```
 
@@ -158,10 +161,15 @@ Example admin payload:
 ## Development Status
 
 Implemented on this branch:
-- BabelFish-style speak/hear language settings
+- heard-language-only BabelFish settings flow
+- inferred source-language labels for senders
 - admin-controlled language availability
 - admin-controlled provider/model configuration
 - personalized recipient-side translation flow
+- explicit Save/Reset draft flow for user settings
+- explicit Apply/Reset draft flow for admin language access changes
+- live message deduplication across websocket/history refreshes
+- per-message translation caching for recipients sharing a target language
 - updated UI copy toward communication-first chat
 - built-in help panel for users
 

@@ -291,6 +291,31 @@ def _guess_language_name(text: str) -> str:
     return "Unknown"
 
 
+def _translation_cache_key(original: str, source_language: Optional[str], target_language: str) -> tuple[str, str, str]:
+    return (
+        original.strip(),
+        (source_language or "").strip().casefold(),
+        target_language.strip().casefold(),
+    )
+
+
+async def _translate_with_cache(msg: ChatMessage, target_language: str) -> dict:
+    cache_key = _translation_cache_key(msg.original, msg.source_language, target_language)
+    cached = state.translation_cache.get(cache_key)
+    if cached is not None:
+        return cached.copy()
+
+    transformed = await transform_message(
+        msg.original,
+        tone=state.tone,
+        tone_enabled=False,
+        target_language=target_language,
+        source_language=msg.source_language,
+    )
+    state.translation_cache[cache_key] = transformed.copy()
+    return transformed
+
+
 async def _build_personalized_chat_payload(
     msg: ChatMessage,
     msg_id: str,
@@ -306,13 +331,7 @@ async def _build_personalized_chat_payload(
         message_text = msg.rewritten
         personal_status = rewrite_status if not use_diffusion else "ok"
     else:
-        transformed = await transform_message(
-            msg.original,
-            tone=state.tone,
-            tone_enabled=False,
-            target_language=target_language if translation_enabled else None,
-            source_language=msg.source_language,
-        )
+        transformed = await _translate_with_cache(msg, target_language)
         message_text = transformed.get("rewritten", msg.original)
         personal_status = transformed.get("rewrite_status", "ok")
 
@@ -1007,6 +1026,7 @@ async def reset_context(request: Request):
 
     msg_count = len(state.messages)
     state.messages.clear()
+    state.translation_cache.clear()
     state.save_state()
     logger.info(f"Context reset by admin: {msg_count} messages cleared")
 
